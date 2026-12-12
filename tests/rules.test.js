@@ -199,8 +199,8 @@ test('拆陷阱成功：抽 1 張，之後冇人會再中', () => {
   interact(g); g.roll.dice = [5, 1]; resolveRoll(g);
   eq(g.grid[2][3].disarmed, true); eq(g.lootDeck.length, n - 1);
   endTurn(g);
-  moveHero(g, 3, 3); g.hero.id = 'second-hero'; moveHero(g, 3, 2);
-  eq(g.phase, 'play', '拆咗之後第二個角色都唔應該中');
+  moveHero(g, 3, 3); moveHero(g, 3, 2);
+  eq(g.phase, 'play', '拆咗之後行返入去唔應該再中');
   eq(canInteract(g), false, '拆咗唔可以再拆');
 });
 
@@ -256,7 +256,7 @@ test('打低 minion：火把 +5、抽戰利品、計數 +1', () => {
   eq(g.lootDeck.length, loot - 1);
 });
 
-test('同一個角色中同一個陷阱只會中一次', () => {
+test('未拆嘅陷阱每次行入都要擲（跟原作）', () => {
   const g = newGame(12);
   revealNorth(g, 'spikes-b');
   eq(g.phase, 'rolling'); eq(g.roll.kind, 'trap');
@@ -264,18 +264,15 @@ test('同一個角色中同一個陷阱只會中一次', () => {
   eq(g.hero.hp, 6);
   endTurn(g);
   moveHero(g, 3, 3); moveHero(g, 3, 2);
-  eq(g.phase, 'play', '第二次唔應該再觸發');
+  eq(g.phase, 'rolling', '行返入去要再擲');
 });
 
-test('陷阱對另一個角色會再觸發一次（為多人準備）', () => {
+test('留喺陷阱房開始回合唔使再擲', () => {
   const g = newGame(12);
   revealNorth(g, 'spikes-b');
-  g.roll.dice = [6, 1]; resolveRoll(g);
+  resolveRoll(g);
   endTurn(g);
-  moveHero(g, 3, 3);
-  g.hero.id = 'second-hero'; // 模擬第二個角色
-  moveHero(g, 3, 2);
-  eq(g.phase, 'rolling');
+  eq(g.phase, 'play');
 });
 
 test('古泉回滿 HP，只用一次', () => {
