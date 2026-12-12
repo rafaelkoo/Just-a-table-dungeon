@@ -36,10 +36,20 @@
       </div>
     </section>
 
+    <section class="roll" id="roll" hidden>
+      <div class="roll-head" id="roll-head"></div>
+      <div class="dice" id="dice"></div>
+      <div class="roll-result" id="roll-result"></div>
+      <div class="placing-btns">
+        <button id="btn-bump" class="btn">+1（用 2 🎯）</button>
+        <button id="btn-resolve" class="btn btn-main">確定</button>
+      </div>
+    </section>
+
     <section class="actions" id="actions">
-      <button class="btn" data-action="attack" disabled title="M2 先有">⚔️ 攻擊</button>
-      <button class="btn" data-action="interact" disabled title="M3 先有">✋ 互動</button>
-      <button class="btn" data-action="rest" disabled title="M2 先有">💤 休息</button>
+      <button class="btn" id="btn-attack">⚔️ 攻擊</button>
+      <button class="btn" id="btn-interact" disabled title="M3 先有">✋ 互動</button>
+      <button class="btn" id="btn-rest">💤 休息</button>
       <button class="btn btn-main" id="btn-end">完結回合 ▸</button>
     </section>
 

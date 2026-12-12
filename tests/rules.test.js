@@ -1,7 +1,9 @@
 // 規則測試：瀏覽器開 tests/run.html，或者 `node tests/rules.test.js`
 import { newGame } from '../js/state.js';
 import { rotate, N, E, S, W, SIZE, connected, hasFrontier } from '../js/map.js';
-import { moveHero, confirmPlacing, rotatePlacing, endTurn, checkMove, placingDoors } from '../js/rules.js';
+import { moveHero, confirmPlacing, rotatePlacing, endTurn, checkMove, placingDoors, startAttack, resolveRoll, bumpRoll, rollPreview, rest } from '../js/rules.js';
+import { evaluate } from '../js/dice.js';
+import { spawnGoblin, enemyActions } from '../js/combat.js';
 import { ROOMS } from '../js/data/rooms.js';
 
 const results = [];
@@ -81,6 +83,107 @@ test('隨機行 500 局都唔會壞', () => {
     }
     ok(g.phase === 'lost' || g.deck.length === 0 || !hasFrontier(g.grid) || guard >= 400, `seed ${seed} 狀態怪`);
   }
+});
+
+// ── M2 ──
+test('技能檢定：只計最高、其餘 6 加 Focus', () => {
+  const ev = evaluate([6, 6, 2]);
+  eq(ev.kept, 6); eq(ev.focusGain, 1);
+  eq(evaluate([3, 1], 2).kept, 5);
+  eq(evaluate([5], 3).kept, 6, '上限 6');
+});
+
+test('火把跌到 22 喺入口生 goblin', () => {
+  const g = newGame(3);
+  endTurn(g); endTurn(g);
+  eq(g.torch, 22); eq(g.enemies.length, 1);
+  eq(g.enemies[0].x, 3); eq(g.enemies[0].y, 3);
+});
+
+test('要生第 5 隻 goblin 就輸', () => {
+  const g = newGame(3);
+  for (let i = 0; i < 4; i++) spawnGoblin(g, 0, 0);
+  g.torch = 23; endTurn(g);
+  eq(g.phase, 'lost');
+});
+
+test('攻擊：擲到目標就殺死 goblin', () => {
+  const g = newGame(5);
+  spawnGoblin(g, 3, 3);
+  startAttack(g);
+  eq(g.phase, 'rolling');
+  g.roll.dice = [4, 1, 1];
+  resolveRoll(g);
+  eq(g.enemies.length, 0); eq(g.hero.hp, 8);
+});
+
+test('攻擊失手會被反擊', () => {
+  const g = newGame(5);
+  spawnGoblin(g, 3, 3);
+  startAttack(g); g.roll.dice = [2, 1, 1];
+  resolveRoll(g);
+  eq(g.enemies.length, 1); eq(g.hero.hp, 7);
+});
+
+test('用 Focus 改骰', () => {
+  const g = newGame(5);
+  spawnGoblin(g, 3, 3);
+  startAttack(g); g.roll.dice = [2, 1, 1];
+  bumpRoll(g);
+  eq(g.hero.focus, 2); eq(rollPreview(g).kept, 3);
+  resolveRoll(g);
+  eq(g.enemies.length, 0);
+});
+
+test('一個回合只可以行動一次', () => {
+  const g = newGame(5);
+  rest(g);
+  eq(rest(g).ok, false);
+});
+
+test('有敵人唔准休息', () => {
+  const g = newGame(5);
+  spawnGoblin(g, 3, 3);
+  eq(rest(g).ok, false);
+});
+
+test('Goblin 沿住門口行向英雄', () => {
+  const g = newGame(7);
+  moveHero(g, 3, 2); confirmPlacing(g);
+  g.hero.movesLeft = 0;
+  spawnGoblin(g, 3, 3);
+  enemyActions(g, () => {});
+  eq(g.enemies[0].y, 2);
+});
+
+test('行入有敵人嘅房，移動即刻停', () => {
+  const g = newGame(7);
+  moveHero(g, 3, 2); confirmPlacing(g);
+  spawnGoblin(g, 3, 3);
+  g.hero.movesLeft = 2;
+  moveHero(g, 3, 3);
+  eq(g.hero.movesLeft, 0);
+});
+
+test('隨機打 500 局（有戰鬥）都唔會壞', () => {
+  let lost = 0;
+  for (let seed = 1; seed <= 500; seed++) {
+    const g = newGame(seed);
+    let guard = 0;
+    while (g.phase !== 'lost' && guard++ < 600) {
+      if (g.phase === 'placing') { confirmPlacing(g); continue; }
+      if (g.phase === 'rolling') { if (g.rng.int(2)) bumpRoll(g); resolveRoll(g); continue; }
+      if (startAttack(g).ok) continue;
+      const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][g.rng.int(4)];
+      const r = moveHero(g, g.hero.x + dx, g.hero.y + dy);
+      if (!r.ok && (g.hero.movesLeft === 0 || g.rng.int(4) === 0)) { rest(g); endTurn(g); }
+    }
+    ok(g.hero.hp >= 0 && g.hero.hp <= g.hero.maxHp, `seed ${seed} HP 出界`);
+    ok(g.hero.focus >= 0 && g.hero.focus <= g.hero.maxFocus, `seed ${seed} Focus 出界`);
+    ok(g.enemies.filter((e) => e.type === 'goblin').length <= 4, `seed ${seed} goblin 太多`);
+    if (g.phase === 'lost') lost++;
+  }
+  ok(lost > 0, '冇一局輸過，好可疑');
 });
 
 export default results;

@@ -24,12 +24,15 @@ export function newGame(seed) {
     seed,
     rng, // 唔會存檔；讀檔時用 seed + rngCalls 重建（M4）
     turn: 1,
-    phase: 'play', // 'play' | 'placing' | 'won' | 'lost'
+    phase: 'play', // 'play' | 'placing' | 'rolling' | 'won' | 'lost'
     hero: { ...HERO, x: CENTER, y: CENTER, movesLeft: HERO.speed, acted: false },
     torch: TORCH_MAX,
     grid,
     deck: buildDeck(rng),
     placing: null, // { x, y, roomId, options:[rot], idx }
+    roll: null, // { kind, enemyId, stat, target, dice, bonus }（phase 'rolling'）
+    enemies: [], // { id, type, x, y, hp }
+    nextEnemyId: 1,
     lostReason: null,
     log: [{ turn: 1, text: '你踏入地城，火把仲有 24 格。' }],
   };
