@@ -1,403 +1,296 @@
-// 規則測試：瀏覽器開 tests/run.html，或者 `node tests/rules.test.js`
+// 規則測試（原作 Act 1）：瀏覽器開 tests/run.html，或者 `node tests/rules.test.js`
 import { newGame } from '../js/state.js';
-import { rotate, N, E, S, W, SIZE, connected, hasFrontier } from '../js/map.js';
-import { moveHero, confirmPlacing, rotatePlacing, endTurn, checkMove, placingDoors, startAttack, resolveRoll, bumpRoll, rollPreview, rest } from '../js/rules.js';
+import { rotate, N, E, S, W, SIZE, connected } from '../js/map.js';
 import { evaluate } from '../js/dice.js';
-import { spawnGoblin, enemyActions } from '../js/combat.js';
-import { interact, canInteract, lairReady } from '../js/rules.js';
-import { save, load } from '../js/storage.js';
-import { ROOMS } from '../js/data/rooms.js';
+import { cardById } from '../js/data/rooms.js';
+import { heroDef } from '../js/data/heroes.js';
+import { minionDef } from '../js/data/enemies.js';
+import { spawnGoblin, spawnMinion, enemyActions, moveToward } from '../js/enemies.js';
+import {
+  moveHero, confirmPlacing, endTurn, checkMove, startAttack, resolveRoll, nudgeDie, rollPreview, rest, search,
+  disarm, canDisarm, useFree, chooseTarget, canEnterLair, enterLair, activeHero, damageHero, revealAt, raiseTorch,
+} from '../js/rules.js';
 
 const results = [];
 const test = (name, fn) => {
-  try { fn(); results.push({ name, ok: true }); }
-  catch (e) { results.push({ name, ok: false, err: e.message }); }
+  try { fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, err: e.message }); }
 };
 const eq = (a, b, msg = '') => { if (a !== b) throw new Error(`${msg} 期望 ${b}，得到 ${a}`); };
 const ok = (v, msg) => { if (!v) throw new Error(msg); };
 
-test('轉 90° 順時針：北 → 東', () => eq(rotate(N, 1), E));
-test('轉 4 次返原位', () => eq(rotate(N | E, 4), N | E));
-test('西轉一次變北', () => eq(rotate(W, 1), N));
-
-test('同一個 seed 出同一副牌', () => {
-  eq(newGame(42).deck.join(), newGame(42).deck.join());
-});
-
-test('Minion 房一定喺牌堆下半部', () => {
-  for (let seed = 1; seed <= 200; seed++) {
-    const g = newGame(seed);
-    const half = Math.ceil(ROOMS.length / 2);
-    g.deck.slice(0, half).forEach((id) => ok(!id.startsWith('minion'), `seed ${seed} 上半部有 ${id}`));
-  }
-});
-
-test('揭房之後一定有門通返嚟', () => {
-  for (let seed = 1; seed <= 200; seed++) {
-    const g = newGame(seed);
-    moveHero(g, 3, 2); // 向北
-    eq(g.phase, 'placing');
-    ok(placingDoors(g) & S, `seed ${seed} 預覽冇南門`);
-    rotatePlacing(g);
-    ok(placingDoors(g) & S, `seed ${seed} 轉完冇南門`);
-    confirmPlacing(g);
-    ok(connected(g.grid, 3, 3, 3, 2), `seed ${seed} 冇連通`);
-    eq(g.hero.y, 2);
-  }
-});
-
-test('步數用晒就唔可以再行', () => {
-  const g = newGame(7);
-  moveHero(g, 3, 2); confirmPlacing(g);
-  moveHero(g, 3, 3); // 行返入口
-  eq(g.hero.movesLeft, 0);
-  eq(checkMove(g, 4, 3).ok, false);
-});
-
-test('完結回合：火把 -1，步數重置', () => {
-  const g = newGame(7);
-  moveHero(g, 3, 2); confirmPlacing(g);
-  endTurn(g);
-  eq(g.torch, 23); eq(g.hero.movesLeft, g.hero.speed);
-});
-
-test('火把燒晒就輸', () => {
-  const g = newGame(1);
-  for (let i = 0; i < 24; i++) endTurn(g);
-  eq(g.phase, 'lost');
-});
-
-test('隨機行 500 局都唔會壞', () => {
-  for (let seed = 1; seed <= 500; seed++) {
-    const g = newGame(seed);
-    let guard = 0;
-    while ((g.phase === 'play' || g.phase === 'rolling') && guard++ < 400) {
-      if (g.phase === 'rolling') { resolveRoll(g); continue; }
-      const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-      const [dx, dy] = dirs[g.rng.int(4)];
-      const r = moveHero(g, g.hero.x + dx, g.hero.y + dy);
-      if (g.phase === 'placing') confirmPlacing(g);
-      else if (!r.ok && g.hero.movesLeft === 0) endTurn(g);
-      else if (!r.ok && g.rng.int(5) === 0) endTurn(g);
-    }
-    for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-      const c = g.grid[y][x];
-      if (c) ok(c.doors > 0 && c.doors < 16, `seed ${seed} 有壞門`);
-    }
-    ok(g.phase === 'lost' || g.deck.length === 0 || !hasFrontier(g.grid) || guard >= 400, `seed ${seed} 狀態怪`);
-  }
-});
-
-// ── M2 ──
-test('技能檢定：只計最高、其餘 6 加 Focus', () => {
-  const ev = evaluate([6, 6, 2]);
-  eq(ev.kept, 6); eq(ev.focusGain, 1);
-  eq(evaluate([3, 1], 2).kept, 5);
-  eq(evaluate([5], 3).kept, 6, '上限 6');
-});
-
-test('火把跌到 22 喺入口生 goblin', () => {
-  const g = newGame(3);
-  endTurn(g); endTurn(g);
-  eq(g.torch, 22); eq(g.enemies.length, 1);
-  eq(g.enemies[0].x, 3); eq(g.enemies[0].y, 3);
-});
-
-test('要生第 5 隻 goblin 就輸', () => {
-  const g = newGame(3);
-  for (let i = 0; i < 4; i++) spawnGoblin(g, 0, 0);
-  g.torch = 23; endTurn(g);
-  eq(g.phase, 'lost');
-});
-
-test('攻擊：擲到目標就殺死 goblin', () => {
-  const g = newGame(5);
-  spawnGoblin(g, 3, 3);
-  startAttack(g);
-  eq(g.phase, 'rolling');
-  g.roll.dice = [4, 1, 1];
-  resolveRoll(g);
-  eq(g.enemies.length, 0); eq(g.hero.hp, 8);
-});
-
-test('攻擊失手會被反擊', () => {
-  const g = newGame(5);
-  spawnGoblin(g, 3, 3);
-  startAttack(g); g.roll.dice = [2, 1, 1];
-  resolveRoll(g);
-  eq(g.enemies.length, 1); eq(g.hero.hp, 7);
-});
-
-test('用 Focus 改骰', () => {
-  const g = newGame(5);
-  spawnGoblin(g, 3, 3);
-  startAttack(g); g.roll.dice = [2, 1, 1];
-  bumpRoll(g);
-  eq(g.hero.focus, 2); eq(rollPreview(g).kept, 3);
-  resolveRoll(g);
-  eq(g.enemies.length, 0);
-});
-
-test('一個回合只可以行動一次', () => {
-  const g = newGame(5);
-  rest(g);
-  eq(rest(g).ok, false);
-});
-
-test('有敵人唔准休息', () => {
-  const g = newGame(5);
-  spawnGoblin(g, 3, 3);
-  eq(rest(g).ok, false);
-});
-
-test('Goblin 沿住門口行向英雄', () => {
-  const g = newGame(7);
-  moveHero(g, 3, 2); confirmPlacing(g);
-  g.hero.movesLeft = 0;
-  spawnGoblin(g, 3, 3);
-  enemyActions(g, () => {});
-  eq(g.enemies[0].y, 2);
-});
-
-test('行入有敵人嘅房，移動即刻停', () => {
-  const g = newGame(7);
-  moveHero(g, 3, 2); confirmPlacing(g);
-  spawnGoblin(g, 3, 3);
-  g.hero.movesLeft = 2;
-  moveHero(g, 3, 3);
-  eq(g.hero.movesLeft, 0);
-});
-
-test('隨機打 500 局（有戰鬥）都唔會壞', () => {
-  let lost = 0;
-  for (let seed = 1; seed <= 500; seed++) {
-    const g = newGame(seed);
-    let guard = 0;
-    while (g.phase !== 'lost' && guard++ < 600) {
-      if (g.phase === 'placing') { confirmPlacing(g); continue; }
-      if (g.phase === 'rolling') { if (g.rng.int(2)) bumpRoll(g); resolveRoll(g); continue; }
-      if (startAttack(g).ok) continue;
-      const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][g.rng.int(4)];
-      const r = moveHero(g, g.hero.x + dx, g.hero.y + dy);
-      if (!r.ok && (g.hero.movesLeft === 0 || g.rng.int(4) === 0)) { rest(g); endTurn(g); }
-    }
-    ok(g.hero.hp >= 0 && g.hero.hp <= g.hero.maxHp, `seed ${seed} HP 出界`);
-    ok(g.hero.focus >= 0 && g.hero.focus <= g.hero.maxFocus, `seed ${seed} Focus 出界`);
-    ok(g.enemies.filter((e) => e.type === 'goblin').length <= 4, `seed ${seed} goblin 太多`);
-    if (g.phase === 'lost') lost++;
-  }
-  ok(lost > 0, '冇一局輸過，好可疑');
-});
-
-// ── 拆陷阱 ──
-test('拆陷阱成功：抽 1 張，之後冇人會再中', () => {
-  const g = newGame(12);
-  g.deck = ['spikes-b', ...g.deck.filter((id) => id !== 'spikes-b')];
-  moveHero(g, 3, 2); confirmPlacing(g);
-  g.roll.dice = [1, 1]; resolveRoll(g); // 中咗
-  const n = g.lootDeck.length;
-  ok(canInteract(g), '應該拆得');
-  interact(g); g.roll.dice = [5, 1]; resolveRoll(g);
-  eq(g.grid[2][3].disarmed, true); eq(g.lootDeck.length, n - 1);
-  endTurn(g);
-  moveHero(g, 3, 3); moveHero(g, 3, 2);
-  eq(g.phase, 'play', '拆咗之後行返入去唔應該再中');
-  eq(canInteract(g), false, '拆咗唔可以再拆');
-});
-
-test('拆陷阱失敗：冇事，下回合可以再試', () => {
-  const g = newGame(12);
-  g.deck = ['spikes-b', ...g.deck.filter((id) => id !== 'spikes-b')];
-  moveHero(g, 3, 2); confirmPlacing(g);
-  g.roll.dice = [6, 1]; resolveRoll(g);
-  const hp = g.hero.hp;
-  interact(g); g.roll.dice = [4, 1]; resolveRoll(g);
-  eq(g.hero.hp, hp); eq(g.grid[2][3].disarmed, false);
-  eq(canInteract(g), false, '同一回合唔可以再試');
-  endTurn(g);
-  eq(canInteract(g), true, '下回合可以再試');
-});
-
-test('有敵人唔准拆陷阱', () => {
-  const g = newGame(12);
-  g.deck = ['spikes-b', ...g.deck.filter((id) => id !== 'spikes-b')];
-  moveHero(g, 3, 2); confirmPlacing(g);
-  resolveRoll(g);
-  spawnGoblin(g, 3, 2);
-  eq(canInteract(g), false);
-});
-
-// ── M3 ──
-// 將指定房間放喺牌堆頂，再向北揭開佢
-function revealNorth(g, roomId) {
-  g.deck = [roomId, ...g.deck.filter((id) => id !== roomId)];
+// 固定英雄：白盾（力量 3、防禦 5）同霏娜（力量 1、防禦 3）
+const game = (seed = 1) => newGame(seed, { heroIds: ['whiteshield', 'feina'] });
+function revealNorth(g, cardId) {
+  g.deck = [cardId, ...g.deck.filter((id) => id !== cardId)];
   moveHero(g, 3, 2);
-  // 揀第一個方向擺低
   confirmPlacing(g);
 }
 
-test('Minion 房揭開就有 minion', () => {
-  const g = newGame(11);
-  revealNorth(g, 'minion-a');
-  const m = g.enemies.find((e) => e.type === 'minion');
-  ok(m, '冇 minion'); eq(m.x, 3); eq(m.y, 2); eq(m.hp, 3);
-  eq(g.hero.movesLeft, 0, '有敵人要停');
+// ── 擲骰 ──
+test('「+」骰加落結果度：4、2、1 夠 7', () => {
+  const ev = evaluate([4, 2, 1], 0, 7, 'need');
+  eq(ev.total, 7); eq(ev.used.length, 3);
 });
-
-test('打低 minion：火把 +5、抽戰利品、計數 +1', () => {
-  const g = newGame(11);
-  revealNorth(g, 'minion-a');
-  const loot = g.lootDeck.length;
-  g.torch = 10;
-  const m = g.enemies.find((e) => e.type === 'minion');
-  m.hp = 1;
-  startAttack(g); g.roll.dice = [4, 1, 1]; resolveRoll(g);
-  eq(g.minionsKilled, 1);
-  ok(g.torch >= 15, `火把 ${g.torch}`);
-  eq(g.lootDeck.length, loot - 1);
+test('夠數就唔加，冇用到嘅 1–4 每粒 +1 專注', () => {
+  const ev = evaluate([5, 1, 3], 0, 5, 'need');
+  eq(ev.total, 5); eq(ev.focusGain, 2); eq(ev.hpGain, 0);
 });
-
-test('未拆嘅陷阱每次行入都要擲（跟原作）', () => {
-  const g = newGame(12);
-  revealNorth(g, 'spikes-b');
-  eq(g.phase, 'rolling'); eq(g.roll.kind, 'trap');
-  g.roll.dice = [1, 1]; resolveRoll(g);
-  eq(g.hero.hp, 6);
-  endTurn(g);
-  moveHero(g, 3, 3); moveHero(g, 3, 2);
-  eq(g.phase, 'rolling', '行返入去要再擲');
+test('冇用到嘅 6 +1 生命', () => {
+  const ev = evaluate([6, 6, 3], 0, 6, 'need');
+  eq(ev.hpGain, 1); eq(ev.focusGain, 1);
 });
-
-test('留喺陷阱房開始回合唔使再擲', () => {
-  const g = newGame(12);
-  revealNorth(g, 'spikes-b');
-  resolveRoll(g);
-  endTurn(g);
-  eq(g.phase, 'play');
-});
-
-test('古泉回滿 HP，只用一次', () => {
-  const g = newGame(13);
-  revealNorth(g, 'spring');
-  g.hero.hp = 2;
-  ok(canInteract(g), '應該可以互動');
-  interact(g);
-  eq(g.hero.hp, 8);
-  endTurn(g);
-  eq(canInteract(g), false);
-});
-
-test('祭壇：-2 HP，火把 +3', () => {
-  const g = newGame(14);
-  revealNorth(g, 'altar');
-  g.torch = 10;
-  interact(g);
-  eq(g.hero.hp, 6); eq(g.torch, 13);
-});
-
-test('寶箱撬唔開會生 goblin', () => {
-  const g = newGame(15);
-  revealNorth(g, 'chest');
-  interact(g); g.roll.dice = [1, 1, 1]; resolveRoll(g);
-  eq(g.enemies.length, 1); eq(g.enemies[0].x, 3); eq(g.enemies[0].y, 2);
-});
-
-test('寶箱撬開抽 2 張', () => {
-  const g = newGame(15);
-  revealNorth(g, 'chest');
-  const n = g.lootDeck.length;
-  interact(g); g.roll.dice = [5, 1, 1]; resolveRoll(g);
-  eq(g.lootDeck.length, n - 2);
-});
-
-test('鐵護手令力量骰 +1', () => {
-  const g = newGame(16);
-  g.lootDeck = ['gauntlet'];
+test('攻擊用盡所有「+」骰', () => eq(evaluate([6, 2, 1], 1, 0, 'max').total, 10));
+test('改骰每次用 2 專注，最高 6', () => {
+  const g = game();
   spawnGoblin(g, 3, 3);
-  startAttack(g); g.roll.dice = [6, 1, 1]; resolveRoll(g);
-  eq(g.hero.str, 4);
+  startAttack(g);
+  g.roll.dice = [5, 3, 3];
+  const f = activeHero(g).focus;
+  nudgeDie(g, 0, 1);
+  eq(g.roll.dice[0], 6); eq(activeHero(g).focus, f - 2);
+  nudgeDie(g, 0, 1);
+  eq(g.roll.dice[0], 6, '唔可以過 6');
 });
 
-test('隨機打 500 局（全部 M3 內容）都唔會壞', () => {
-  const stats = { lost: 0, minions: 0 };
-  for (let seed = 1; seed <= 500; seed++) {
+// ── 開局同牌堆 ──
+test('2 個英雄：火把由第 7 格開始，各有滿血滿專注', () => {
+  const g = game();
+  eq(g.torch, 7); eq(g.heroes.length, 2);
+  eq(g.heroes[0].hp, 8); eq(g.heroes[1].focus, 8);
+});
+test('牌堆：A 9 張、B 有 2 張 minion 遭遇、C 有巢穴門', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const g = game(seed);
+    eq(g.deck.length, 9 + 8 + 4);
+    ok(!g.deck.slice(0, 9).some((id) => cardById(id).minion), 'A 疊唔應該有 minion');
+    eq(g.deck.slice(9, 17).filter((id) => cardById(id).minion).length, 2);
+    ok(g.deck.slice(17).includes('lair-door'), '巢穴門要喺 C 疊');
+  }
+});
+
+// ── 火把 ──
+test('完結回合：火把跌一格，輪到下一個英雄', () => {
+  const g = game();
+  endTurn(g);
+  eq(g.torch, 8); eq(g.active, 1);
+});
+test('火把跌到 👺 格喺入口生 goblin', () => {
+  const g = game();
+  g.torch = 8; endTurn(g); // 落第 9 格
+  eq(g.enemies.length, 1); eq(g.enemies[0].kind, 'goblin'); eq(g.enemies[0].slot, 1);
+});
+test('火把去到骷髏就輸', () => {
+  const g = game();
+  g.torch = 19; endTurn(g);
+  eq(g.phase, 'lost');
+});
+test('第 5 隻 goblin 就輸', () => {
+  const g = game();
+  for (let i = 0; i < 4; i++) spawnGoblin(g, 0, 0);
+  g.torch = 8; endTurn(g);
+  eq(g.phase, 'lost');
+});
+test('火把升唔可以升過起始格', () => {
+  const g = game();
+  g.torch = 10; raiseTorch(g, 6);
+  eq(g.torch, 7);
+});
+
+// ── 探索同遭遇 ──
+test('揭房一定有通路連返嚟', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const g = game(seed);
+    moveHero(g, 3, 2); confirmPlacing(g);
+    ok(connected(g.grid, 3, 3, 3, 2), `seed ${seed}`);
+  }
+});
+test('行入去揭開 minion 遭遇：−2 生命、停低', () => {
+  const g = game();
+  revealNorth(g, 'menc-a');
+  eq(activeHero(g).hp, 6); eq(activeHero(g).movesLeft, 0);
+  eq(g.enemies.filter((e) => e.kind === 'minion').length, 1);
+});
+test('行入去揭開有 goblin 圖示嘅房：−1 生命、停低', () => {
+  const card = cardById('jewel');
+  card.goblin = true; // 模擬：未知邊幾張有圖示
+  try {
+    const g = game();
+    revealNorth(g, 'jewel');
+    eq(activeHero(g).hp, 7); eq(activeHero(g).movesLeft, 0); eq(g.enemies.length, 1);
+  } finally { delete card.goblin; }
+});
+test('其他方式揭開遭遇唔使扣血', () => {
+  const g = game();
+  g.deck = ['menc-a', ...g.deck];
+  revealAt(g, 3, 2);
+  eq(activeHero(g).hp, 8); eq(g.enemies.length, 1);
+});
+
+// ── 戰鬥 ──
+test('攻擊：總數大過防禦先有傷害，傷害 = 差數', () => {
+  const g = game();
+  spawnMinion(g, 3, 3);
+  const m = g.enemies[0];
+  const d = minionDef(m.card);
+  startAttack(g);
+  g.roll.dice = [6, 2, 1]; g.roll.enemyDie = 'torch';
+  const target = g.roll.target;
+  resolveRoll(g);
+  eq(m.hp, d.hp - Math.max(0, 9 - target));
+});
+test('反擊：盾面 = 傷害等於修正值', () => {
+  const g = game();
+  spawnGoblin(g, 3, 3); spawnGoblin(g, 0, 0);
+  startAttack(g);
+  g.roll.dice = [1, 1, 1]; g.roll.enemyDie = 'shield';
+  resolveRoll(g);
+  eq(activeHero(g).hp, 8 - 2, 'goblin 修正值 = 2 隻');
+});
+test('反擊：數字面要減防禦', () => {
+  const g = game();
+  spawnGoblin(g, 3, 3);
+  startAttack(g);
+  g.roll.dice = [1, 1, 1]; g.roll.enemyDie = 5;
+  resolveRoll(g);
+  eq(activeHero(g).hp, 8 - (5 + 1 - 5));
+});
+test('反擊：火把面唔扣血但火把跌一格', () => {
+  const g = game();
+  spawnGoblin(g, 3, 3);
+  g.torch = 10; // 跌落第 11 格（空格），費事觸發敵人行動
+  startAttack(g);
+  g.roll.dice = [1, 1, 1]; g.roll.enemyDie = 'torch';
+  resolveRoll(g);
+  eq(activeHero(g).hp, 8); eq(g.torch, 11);
+});
+test('打低 minion：火把升 6 格、欠 2 件戰利品', () => {
+  const g = game();
+  g.torch = 15;
+  spawnMinion(g, 3, 3);
+  g.enemies[0].hp = 1;
+  startAttack(g); g.roll.dice = [6, 6, 6]; g.roll.enemyDie = 2;
+  resolveRoll(g);
+  eq(g.minionsKilled, 1); eq(g.torch, 9); eq(g.lootOwed, 2);
+});
+test('攻擊係英雄行動：做完唔可以再行', () => {
+  const g = game();
+  spawnGoblin(g, 3, 3);
+  startAttack(g); resolveRoll(g);
+  eq(activeHero(g).movesLeft, 0);
+  eq(checkMove(g, 3, 2).ok, false);
+});
+
+// ── 陷阱同房間 ──
+test('陷阱每次行入都要閃避，拆咗就唔使', () => {
+  const g = game();
+  revealNorth(g, 'vortex');
+  eq(g.phase, 'rolling'); eq(g.roll.kind, 'evade');
+  resolveRoll(g);
+  ok(canDisarm(g), '應該拆得');
+  disarm(g); g.roll.dice = [6, 6, 6]; resolveRoll(g);
+  eq(g.grid[2][3].disarmed, true);
+  endTurn(g); endTurn(g);
+  moveHero(g, 3, 3); moveHero(g, 3, 2);
+  eq(g.phase, 'play', '拆咗唔使再擲');
+});
+test('休息：+3 生命、+5 專注', () => {
+  const g = game();
+  const h = activeHero(g);
+  h.hp = 2; h.focus = 0;
+  rest(g);
+  eq(h.hp, 5); eq(h.focus, 5);
+});
+test('搜索鎖箱：力量 5 成功欠 1 件戰利品', () => {
+  const g = game();
+  revealNorth(g, 'locked');
+  search(g); g.roll.dice = [5, 3, 3]; resolveRoll(g);
+  eq(g.lootOwed, 1);
+});
+test('古井：生命回滿，火把跌一格', () => {
+  const g = game();
+  revealNorth(g, 'well');
+  activeHero(g).hp = 1;
+  useFree(g);
+  eq(activeHero(g).hp, 8); eq(g.torch, 8);
+});
+test('傳送陣：用 2 專注去任何已揭開嘅房', () => {
+  const g = game();
+  revealNorth(g, 'portal');
+  useFree(g);
+  eq(g.phase, 'targeting');
+  chooseTarget(g, 3, 3);
+  eq(activeHero(g).y, 3); eq(activeHero(g).focus, 3);
+});
+test('房間免費功能每回合每間一次', () => {
+  const g = game();
+  revealNorth(g, 'well');
+  useFree(g);
+  eq(useFree(g).ok, false);
+});
+
+// ── 敵人 ──
+test('Minion 向最近英雄行，入到有英雄嘅房就停', () => {
+  const g = game();
+  revealNorth(g, 'vortex'); resolveRoll(g);
+  spawnMinion(g, 3, 3);
+  const m = g.enemies[0];
+  moveToward(g, m, 5);
+  eq(m.y, 3, '英雄喺入口度（霏娜），佢唔使郁');
+});
+test('敵人行動：minion 打同房英雄（無視防禦）', () => {
+  const g = game();
+  g.minionDeck = ['serpent', ...g.minionDeck.filter((x) => x !== 'serpent')];
+  spawnMinion(g, 3, 3);
+  enemyActions(g, { damage: (h, hp, f) => damageHero(g, h, hp, f), addGoblin: () => {}, log: () => {} });
+  eq(g.heroes[0].hp, 5); eq(g.heroes[1].hp, 3);
+});
+test('昏迷：生命 0 就昏迷，下回合自動休息', () => {
+  const g = game();
+  const h = g.heroes[1];
+  damageHero(g, h, 99);
+  ok(h.unconscious, '應該昏迷');
+  endTurn(g);
+  eq(g.active, 1); eq(h.unconscious, false); eq(h.hp, 3); eq(h.acted, true);
+});
+
+// ── 巢穴門 ──
+test('巢穴門：殺晒 minion 先入得', () => {
+  const g = game();
+  revealNorth(g, 'lair-door');
+  eq(canEnterLair(g), false, '未殺 minion');
+  g.minionsKilled = 2; activeHero(g).movesLeft = 1;
+  ok(canEnterLair(g), '應該入得');
+  enterLair(g);
+  eq(g.phase, 'act1done');
+});
+
+// ── 隨機 ──
+test('隨機打 300 局都唔會壞', () => {
+  for (let seed = 1; seed <= 300; seed++) {
     const g = newGame(seed);
     let guard = 0;
-    while (g.phase !== 'lost' && guard++ < 800) {
+    while (!['lost', 'act1done'].includes(g.phase) && guard++ < 1500) {
       if (g.phase === 'placing') { confirmPlacing(g); continue; }
-      if (g.phase === 'rolling') { if (g.rng.int(2)) bumpRoll(g); resolveRoll(g); continue; }
-      if (startAttack(g).ok) continue;
-      if (canInteract(g)) { interact(g); continue; }
+      if (g.phase === 'rolling') { resolveRoll(g); continue; }
+      if (g.phase === 'targeting') { g.phase = 'play'; g.targeting = null; continue; }
+      if (g.rng.int(3) === 0 && startAttack(g).ok) continue;
+      const h = activeHero(g);
       const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][g.rng.int(4)];
-      const r = moveHero(g, g.hero.x + dx, g.hero.y + dy);
-      if (!r.ok && (g.hero.movesLeft === 0 || g.rng.int(4) === 0)) { rest(g); endTurn(g); }
+      const r = moveHero(g, h.x + dx, h.y + dy);
+      if (!r.ok && (h.movesLeft === 0 || g.rng.int(3) === 0)) endTurn(g);
     }
-    ok(g.hero.hp >= 0 && g.hero.hp <= g.hero.maxHp, `seed ${seed} HP 出界`);
-    ok(g.torch >= 0 && g.torch <= 24, `seed ${seed} 火把出界`);
-    if (g.phase === 'lost') stats.lost++;
-    stats.minions += g.minionsKilled;
+    for (const h of g.heroes) {
+      const d = heroDef(h.id);
+      ok(h.hp >= 0 && h.hp <= d.maxHp, `seed ${seed} 生命出界`);
+      ok(h.focus >= 0 && h.focus <= d.maxFocus, `seed ${seed} 專注出界`);
+    }
+    ok(g.torch >= g.torchStart && g.torch <= 20, `seed ${seed} 火把出界`);
+    ok(g.enemies.filter((e) => e.kind === 'goblin').length <= 4, `seed ${seed} goblin 太多`);
   }
-  ok(stats.minions > 0, '冇殺過任何 minion');
-});
-
-// ── M4 ──
-function killAllMinions(g) { g.minionsKilled = 3; }
-
-test('殺晒 3 隻 minion，下一間揭開嘅就係巢穴同 Boss', () => {
-  const g = newGame(21);
-  killAllMinions(g);
-  ok(lairReady(g), '應該 ready');
-  moveHero(g, 3, 2);
-  eq(g.placing.roomId, 'lair');
-  confirmPlacing(g);
-  eq(g.lairPlaced, true);
-  const boss = g.enemies.find((e) => e.type === 'boss');
-  ok(boss, '冇 Boss'); eq(boss.x, 3); eq(boss.y, 2);
-  eq(g.hero.movesLeft, 0, '入巢穴要停');
-});
-
-test('牌堆用晒都揭得到巢穴', () => {
-  const g = newGame(21);
-  g.deck = [];
-  eq(checkMove(g, 3, 2).ok, false);
-  killAllMinions(g);
-  eq(checkMove(g, 3, 2).ok, true);
-});
-
-test('打低 Boss 就贏', () => {
-  const g = newGame(21);
-  killAllMinions(g);
-  moveHero(g, 3, 2); confirmPlacing(g);
-  const boss = g.enemies.find((e) => e.type === 'boss');
-  boss.hp = 1;
-  startAttack(g); g.roll.dice = [5, 1, 1]; resolveRoll(g);
-  eq(g.phase, 'won');
-});
-
-test('Boss 喺敵人行動時打同房英雄', () => {
-  const g = newGame(21);
-  killAllMinions(g);
-  moveHero(g, 3, 2); confirmPlacing(g);
-  enemyActions(g, () => {});
-  eq(g.hero.hp, 5);
-});
-
-test('存檔再讀返，狀態同亂數都一樣', () => {
-  const mem = {};
-  globalThis.localStorage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; }, removeItem: (k) => { delete mem[k]; } };
-  const g = newGame(33);
-  moveHero(g, 3, 2); confirmPlacing(g);
-  if (g.phase === 'rolling') resolveRoll(g);
-  save(g);
-  const h = load();
-  eq(h.hero.y, g.hero.y); eq(h.deck.join(), g.deck.join());
-  eq(h.rng.d6(), g.rng.d6(), '亂數要接得返');
-  delete globalThis.localStorage;
 });
 
 export default results;
 
-// Node：直接印結果
 if (typeof window === 'undefined') {
   const fail = results.filter((r) => !r.ok);
   results.forEach((r) => console.log(`${r.ok ? '✅' : '❌'} ${r.name}${r.ok ? '' : ' — ' + r.err}`));

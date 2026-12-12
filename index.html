@@ -11,52 +11,59 @@
   <main id="app">
     <header class="hud">
       <div class="torch">
-        <span class="torch-label">🔥 火把</span>
+        <span class="torch-label">🔥</span>
         <div class="torch-bar" id="torch-bar"></div>
         <span class="torch-num" id="torch-num"></span>
       </div>
-      <div class="stats" id="stats"></div>
+      <div class="heroes" id="heroes"></div>
+      <div class="foes" id="foes"></div>
     </header>
 
     <section class="board-wrap">
       <div class="board" id="board" aria-label="地城地圖"></div>
     </section>
 
-    <section class="placing" id="placing" hidden>
-      <div class="placing-card">
-        <span class="placing-icon" id="placing-icon"></span>
-        <div>
-          <div class="placing-name" id="placing-name"></div>
-          <div class="placing-hint" id="placing-hint"></div>
-        </div>
-      </div>
-      <div class="placing-btns">
+    <section class="panel" id="placing" hidden>
+      <div class="panel-head" id="placing-head"></div>
+      <div class="btn-row">
         <button id="btn-rotate" class="btn">⟳ 轉方向</button>
         <button id="btn-confirm" class="btn btn-main">✓ 擺低</button>
       </div>
     </section>
 
-    <section class="roll" id="roll" hidden>
-      <div class="roll-head" id="roll-head"></div>
+    <section class="panel" id="roll" hidden>
+      <div class="panel-head" id="roll-head"></div>
       <div class="dice" id="dice"></div>
       <div class="roll-result" id="roll-result"></div>
-      <div class="placing-btns">
-        <button id="btn-bump" class="btn">+1（用 2 🎯）</button>
-        <button id="btn-resolve" class="btn btn-main">確定</button>
-      </div>
+      <div class="roll-note" id="roll-note"></div>
+      <button id="btn-resolve" class="btn btn-main">確定</button>
+    </section>
+
+    <section class="panel" id="targeting" hidden>
+      <div class="panel-head" id="targeting-head"></div>
+      <button id="btn-cancel-target" class="btn">取消</button>
+    </section>
+
+    <section class="panel" id="pick" hidden>
+      <div class="panel-head">攻擊邊個？</div>
+      <div class="btn-col" id="pick-list"></div>
+      <button id="btn-cancel-pick" class="btn">取消</button>
     </section>
 
     <section class="actions" id="actions">
       <button class="btn" id="btn-attack">⚔️ 攻擊</button>
-      <button class="btn" id="btn-interact" disabled>✋ 互動</button>
+      <button class="btn" id="btn-room">🔍 搜索</button>
       <button class="btn" id="btn-rest">💤 休息</button>
-      <button class="btn btn-main" id="btn-end">完結回合 ▸</button>
+      <button class="btn wide" id="btn-free" hidden></button>
+      <button class="btn wide" id="btn-lair" hidden>🏰 入巢穴</button>
+      <button class="btn btn-main wide" id="btn-end">完結回合 ▸</button>
     </section>
 
     <section class="log" id="log" aria-live="polite"></section>
 
     <footer class="foot">
       <span id="seed"></span>
+      <span id="owed"></span>
       <button class="link" id="btn-new">新一局</button>
     </footer>
   </main>

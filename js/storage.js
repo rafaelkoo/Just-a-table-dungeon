@@ -1,7 +1,7 @@
 // 存檔：只係方便，放喺呢部機嘅 localStorage；有錯就當冇存檔
 import { makeRng } from './rng.js';
 
-const KEY = 'jatd-save-v1';
+const KEY = 'jatd-save-v2'; // v2 = 原作規則
 
 export function save(s) {
   try {
@@ -15,7 +15,7 @@ export function load() {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (data.phase === 'won' || data.phase === 'lost') return null;
+    if (data.v !== 2 || ['won', 'lost', 'act1done'].includes(data.phase)) return null;
     const rng = makeRng(data.seed);
     rng.setState(data.rngState);
     delete data.rngState;
