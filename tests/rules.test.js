@@ -188,6 +188,44 @@ test('隨機打 500 局（有戰鬥）都唔會壞', () => {
   ok(lost > 0, '冇一局輸過，好可疑');
 });
 
+// ── 拆陷阱 ──
+test('拆陷阱成功：抽 1 張，之後冇人會再中', () => {
+  const g = newGame(12);
+  g.deck = ['spikes-b', ...g.deck.filter((id) => id !== 'spikes-b')];
+  moveHero(g, 3, 2); confirmPlacing(g);
+  g.roll.dice = [1, 1]; resolveRoll(g); // 中咗
+  const n = g.lootDeck.length;
+  ok(canInteract(g), '應該拆得');
+  interact(g); g.roll.dice = [5, 1]; resolveRoll(g);
+  eq(g.grid[2][3].disarmed, true); eq(g.lootDeck.length, n - 1);
+  endTurn(g);
+  moveHero(g, 3, 3); g.hero.id = 'second-hero'; moveHero(g, 3, 2);
+  eq(g.phase, 'play', '拆咗之後第二個角色都唔應該中');
+  eq(canInteract(g), false, '拆咗唔可以再拆');
+});
+
+test('拆陷阱失敗：冇事，下回合可以再試', () => {
+  const g = newGame(12);
+  g.deck = ['spikes-b', ...g.deck.filter((id) => id !== 'spikes-b')];
+  moveHero(g, 3, 2); confirmPlacing(g);
+  g.roll.dice = [6, 1]; resolveRoll(g);
+  const hp = g.hero.hp;
+  interact(g); g.roll.dice = [4, 1]; resolveRoll(g);
+  eq(g.hero.hp, hp); eq(g.grid[2][3].disarmed, false);
+  eq(canInteract(g), false, '同一回合唔可以再試');
+  endTurn(g);
+  eq(canInteract(g), true, '下回合可以再試');
+});
+
+test('有敵人唔准拆陷阱', () => {
+  const g = newGame(12);
+  g.deck = ['spikes-b', ...g.deck.filter((id) => id !== 'spikes-b')];
+  moveHero(g, 3, 2); confirmPlacing(g);
+  resolveRoll(g);
+  spawnGoblin(g, 3, 2);
+  eq(canInteract(g), false);
+});
+
 // ── M3 ──
 // 將指定房間放喺牌堆頂，再向北揭開佢
 function revealNorth(g, roomId) {

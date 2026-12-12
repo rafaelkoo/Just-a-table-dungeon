@@ -47,7 +47,7 @@ export function render(s) {
       if (cell) {
         const room = roomById(cell.roomId);
         cls.push('room');
-        if (cell.used) cls.push('used');
+        if (cell.used || cell.disarmed) cls.push('used');
         inner += `<span class="walls"></span>${doorsHtml(cell.doors)}`;
         if (h.x === x && h.y === y) inner += `<span class="hero">${h.icon}</span>`;
         inner += `<span class="icon">${room.icon}</span>`;

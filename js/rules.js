@@ -60,7 +60,7 @@ function afterEnter(s) {
   const cell = heroCell(s);
   const room = roomById(cell.roomId);
   cell.trapHit ??= [];
-  if (room.type === 'trap' && !cell.trapHit.includes(s.hero.id)) {
+  if (room.type === 'trap' && !cell.disarmed && !cell.trapHit.includes(s.hero.id)) {
     cell.trapHit.push(s.hero.id);
     log(s, `${room.icon} 你踩中機關！`);
     startRoll(s, { kind: 'trap', stat: 'agi', target: 4, label: `避開${room.name}`, passText: '避開咗！', failText: '中招，-2 ❤️' });
@@ -120,7 +120,7 @@ export function confirmPlacing(s) {
   const p = s.placing;
   const rot = p.options[p.idx];
   const room = roomById(p.roomId);
-  s.grid[p.y][p.x] = { roomId: p.roomId, rot, doors: rotate(room.doors, rot), used: false, trapHit: [] };
+  s.grid[p.y][p.x] = { roomId: p.roomId, rot, doors: rotate(room.doors, rot), used: false, trapHit: [], disarmed: false };
   s.hero.x = p.x; s.hero.y = p.y; s.hero.movesLeft--;
   s.placing = null;
   s.phase = 'play';
@@ -146,13 +146,15 @@ const INTERACTIONS = {
   heal: { label: '飲古泉', icon: '⛲', hint: 'HP 回滿（只可以用一次）' },
   chest: { label: '撬寶箱', icon: '🧰', hint: 'STR 5：成功抽 2 張；失敗生 1 隻 goblin' },
   altar: { label: '獻祭壇', icon: '🕯️', hint: '犧牲 2 ❤️，火把 +3' },
+  trap: { label: '拆陷阱', icon: '🔧', hint: 'AGI 5：成功之後所有人都唔會再中，仲抽 1 張戰利品；失敗冇事，可以再試' },
 };
 
 // 呢間房有咩可以互動；冇就返回 null
 export function interaction(s) {
   const cell = heroCell(s);
-  if (!cell || cell.used) return null;
+  if (!cell) return null;
   const room = roomById(cell.roomId);
+  if (room.type === 'trap' ? cell.disarmed : cell.used) return null;
   return INTERACTIONS[room.type] ? { type: room.type, ...INTERACTIONS[room.type] } : null;
 }
 
@@ -166,7 +168,7 @@ export function canInteract(s) {
 export function interact(s) {
   if (!canInteract(s)) return { ok: false, reason: '呢度冇嘢做得，或者有敵人喺度' };
   const it = interaction(s);
-  heroCell(s).used = true;
+  if (it.type !== 'trap') heroCell(s).used = true; // 陷阱拆唔到可以再試
   s.hero.acted = true;
   if (it.type === 'heal') {
     s.hero.hp = s.hero.maxHp;
@@ -177,6 +179,8 @@ export function interact(s) {
     refillTorch(s, 3);
   } else if (it.type === 'search') {
     startRoll(s, { kind: 'search', stat: 'int', target: 4, label: '搜碎石', passText: '搵到嘢！', failText: '乜都搵唔到' });
+  } else if (it.type === 'trap') {
+    startRoll(s, { kind: 'disarm', stat: 'agi', target: 5, label: '拆陷阱', passText: '拆咗！抽 1 張', failText: '拆唔到，冇事，下回合可以再試' });
   } else if (it.type === 'chest') {
     startRoll(s, { kind: 'chest', stat: 'str', target: 5, label: '撬寶箱', passText: '撬開咗！抽 2 張', failText: '撬唔開，仲驚動咗 goblin' });
   }
@@ -252,6 +256,9 @@ export function resolveRoll(s) {
   } else if (r.kind === 'trap') {
     if (pass) log(s, `🗡️ ${kept} ≥ ${r.target}，避開咗。`);
     else { h.hp -= 2; log(s, `🗡️ ${kept} < ${r.target}，中招 -2 ❤️`); }
+  } else if (r.kind === 'disarm') {
+    if (pass) { heroCell(s).disarmed = true; log(s, `🔧 ${kept} ≥ ${r.target}，陷阱拆除咗！`); drawLoot(s, 1); }
+    else log(s, `🔧 ${kept} < ${r.target}，拆唔到。`);
   } else if (r.kind === 'search') {
     if (pass) drawLoot(s, 1); else log(s, `🪨 ${kept} < ${r.target}，乜都搵唔到。`);
   } else if (r.kind === 'chest') {
