@@ -1,7 +1,7 @@
 // 入口：接駁畫面同規則
 import { newGame } from './state.js';
 import { randomSeed } from './rng.js';
-import { moveHero, rotatePlacing, confirmPlacing, endTurn, startAttack, bumpRoll, resolveRoll, rest } from './rules.js';
+import { moveHero, rotatePlacing, confirmPlacing, endTurn, startAttack, bumpRoll, resolveRoll, rest, interact } from './rules.js';
 import { render, toast } from './ui/render.js';
 
 const params = new URLSearchParams(location.search);
@@ -24,6 +24,7 @@ document.getElementById('btn-confirm').addEventListener('click', () => { confirm
 const act = (fn) => () => { const r = fn(state); if (r && !r.ok) toast(r.reason); update(); };
 document.getElementById('btn-attack').addEventListener('click', act(startAttack));
 document.getElementById('btn-rest').addEventListener('click', act(rest));
+document.getElementById('btn-interact').addEventListener('click', act(interact));
 document.getElementById('btn-bump').addEventListener('click', act(bumpRoll));
 document.getElementById('btn-resolve').addEventListener('click', act(resolveRoll));
 document.getElementById('btn-end').addEventListener('click', () => { endTurn(state); update(); });
@@ -37,3 +38,7 @@ document.getElementById('btn-new').addEventListener('click', restart);
 document.getElementById('btn-again').addEventListener('click', restart);
 
 update();
+
+// 除錯用：喺 console 打 __game() 睇狀態
+window.__game = () => state;
+window.__render = update;

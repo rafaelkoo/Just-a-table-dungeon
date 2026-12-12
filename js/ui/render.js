@@ -2,10 +2,9 @@
 import { SIZE, N, E, S, W } from '../map.js';
 import { roomById } from '../data/rooms.js';
 import { TORCH_MAX } from '../state.js';
-import { reachableCells, placingDoors, canAttack, canRest, canBump, rollPreview } from '../rules.js';
+import { reachableCells, placingDoors, canAttack, canRest, canBump, rollPreview, canInteract, interaction } from '../rules.js';
 import { SPAWN_MARKS as SPAWN, ENEMY_MARKS as ENEMY } from '../torch.js';
-import { ENEMIES } from '../data/enemies.js';
-import { enemiesAt } from '../combat.js';
+import { enemiesAt, foeInfo } from '../combat.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -48,11 +47,12 @@ export function render(s) {
       if (cell) {
         const room = roomById(cell.roomId);
         cls.push('room');
+        if (cell.used) cls.push('used');
         inner += `<span class="walls"></span>${doorsHtml(cell.doors)}`;
         if (h.x === x && h.y === y) inner += `<span class="hero">${h.icon}</span>`;
         inner += `<span class="icon">${room.icon}</span>`;
         const foes = enemiesAt(s, x, y);
-        if (foes.length) inner += `<span class="foes">${foes.map((e) => ENEMIES[e.type].icon).join('')}</span>`;
+        if (foes.length) inner += `<span class="foes">${foes.map((e) => foeInfo(e).icon).join('')}</span>`;
       } else if (p && p.x === x && p.y === y) {
         const room = roomById(p.roomId);
         cls.push('room', 'preview');
@@ -84,8 +84,7 @@ export function render(s) {
   if (r) {
     const ev = rollPreview(s);
     const statName = { str: '力量', agi: '敏捷', int: '智力' }[r.stat];
-    const foe = s.enemies.find((e) => e.id === r.enemyId);
-    $('roll-head').innerHTML = `${statName}檢定 · 攻擊 ${ENEMIES[foe.type].icon} · 目標 <b>${r.target}</b>（≥ ${r.target + 2} 扣 2）`;
+    $('roll-head').innerHTML = `${statName}檢定 · ${r.label} · 目標 <b>${r.target}</b>${r.crit ? `（≥ ${r.target + 2} 扣 2）` : ''}`;
     $('dice').innerHTML = r.dice.map((d, i) => {
       const kept = i === ev.keptIdx;
       const val = kept ? ev.kept : d;
@@ -96,11 +95,16 @@ export function render(s) {
     const pass = ev.kept >= r.target;
     const res = $('roll-result');
     res.className = `roll-result ${pass ? 'pass' : 'fail'}`;
-    res.textContent = pass ? (ev.kept >= r.target + 2 ? '重擊！扣 2' : '命中！扣 1') : '打唔中，會被反擊';
+    res.textContent = !pass ? r.failText : (r.crit && ev.kept >= r.target + 2 ? r.critText : r.passText);
     $('btn-bump').disabled = !canBump(s);
   }
   $('btn-attack').disabled = !canAttack(s);
   $('btn-rest').disabled = !canRest(s);
+  const it = interaction(s);
+  const ib = $('btn-interact');
+  ib.textContent = it ? `${it.icon} ${it.label}` : '✋ 互動';
+  ib.title = it ? it.hint : '呢間房冇嘢做';
+  ib.disabled = !canInteract(s);
   $('btn-end').disabled = s.phase !== 'play';
 
   // 紀錄（新嘅喺上面）

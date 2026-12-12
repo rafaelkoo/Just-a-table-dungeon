@@ -4,6 +4,7 @@ import { rotate, N, E, S, W, SIZE, connected, hasFrontier } from '../js/map.js';
 import { moveHero, confirmPlacing, rotatePlacing, endTurn, checkMove, placingDoors, startAttack, resolveRoll, bumpRoll, rollPreview, rest } from '../js/rules.js';
 import { evaluate } from '../js/dice.js';
 import { spawnGoblin, enemyActions } from '../js/combat.js';
+import { interact, canInteract } from '../js/rules.js';
 import { ROOMS } from '../js/data/rooms.js';
 
 const results = [];
@@ -69,7 +70,8 @@ test('隨機行 500 局都唔會壞', () => {
   for (let seed = 1; seed <= 500; seed++) {
     const g = newGame(seed);
     let guard = 0;
-    while (g.phase === 'play' && guard++ < 400) {
+    while ((g.phase === 'play' || g.phase === 'rolling') && guard++ < 400) {
+      if (g.phase === 'rolling') { resolveRoll(g); continue; }
       const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
       const [dx, dy] = dirs[g.rng.int(4)];
       const r = moveHero(g, g.hero.x + dx, g.hero.y + dy);
@@ -184,6 +186,111 @@ test('隨機打 500 局（有戰鬥）都唔會壞', () => {
     if (g.phase === 'lost') lost++;
   }
   ok(lost > 0, '冇一局輸過，好可疑');
+});
+
+// ── M3 ──
+// 將指定房間放喺牌堆頂，再向北揭開佢
+function revealNorth(g, roomId) {
+  g.deck = [roomId, ...g.deck.filter((id) => id !== roomId)];
+  moveHero(g, 3, 2);
+  // 揀第一個方向擺低
+  confirmPlacing(g);
+}
+
+test('Minion 房揭開就有 minion', () => {
+  const g = newGame(11);
+  revealNorth(g, 'minion-a');
+  const m = g.enemies.find((e) => e.type === 'minion');
+  ok(m, '冇 minion'); eq(m.x, 3); eq(m.y, 2); eq(m.hp, 3);
+  eq(g.hero.movesLeft, 0, '有敵人要停');
+});
+
+test('打低 minion：火把 +5、抽戰利品、計數 +1', () => {
+  const g = newGame(11);
+  revealNorth(g, 'minion-a');
+  const loot = g.lootDeck.length;
+  g.torch = 10;
+  const m = g.enemies.find((e) => e.type === 'minion');
+  m.hp = 1;
+  startAttack(g); g.roll.dice = [4, 1, 1]; resolveRoll(g);
+  eq(g.minionsKilled, 1);
+  ok(g.torch >= 15, `火把 ${g.torch}`);
+  eq(g.lootDeck.length, loot - 1);
+});
+
+test('陷阱只觸發一次', () => {
+  const g = newGame(12);
+  revealNorth(g, 'spikes-b');
+  eq(g.phase, 'rolling'); eq(g.roll.kind, 'trap');
+  g.roll.dice = [1, 1]; resolveRoll(g);
+  eq(g.hero.hp, 6);
+  endTurn(g);
+  moveHero(g, 3, 3); moveHero(g, 3, 2);
+  eq(g.phase, 'play', '第二次唔應該再觸發');
+});
+
+test('古泉回滿 HP，只用一次', () => {
+  const g = newGame(13);
+  revealNorth(g, 'spring');
+  g.hero.hp = 2;
+  ok(canInteract(g), '應該可以互動');
+  interact(g);
+  eq(g.hero.hp, 8);
+  endTurn(g);
+  eq(canInteract(g), false);
+});
+
+test('祭壇：-2 HP，火把 +3', () => {
+  const g = newGame(14);
+  revealNorth(g, 'altar');
+  g.torch = 10;
+  interact(g);
+  eq(g.hero.hp, 6); eq(g.torch, 13);
+});
+
+test('寶箱撬唔開會生 goblin', () => {
+  const g = newGame(15);
+  revealNorth(g, 'chest');
+  interact(g); g.roll.dice = [1, 1, 1]; resolveRoll(g);
+  eq(g.enemies.length, 1); eq(g.enemies[0].x, 3); eq(g.enemies[0].y, 2);
+});
+
+test('寶箱撬開抽 2 張', () => {
+  const g = newGame(15);
+  revealNorth(g, 'chest');
+  const n = g.lootDeck.length;
+  interact(g); g.roll.dice = [5, 1, 1]; resolveRoll(g);
+  eq(g.lootDeck.length, n - 2);
+});
+
+test('鐵護手令力量骰 +1', () => {
+  const g = newGame(16);
+  g.lootDeck = ['gauntlet'];
+  spawnGoblin(g, 3, 3);
+  startAttack(g); g.roll.dice = [6, 1, 1]; resolveRoll(g);
+  eq(g.hero.str, 4);
+});
+
+test('隨機打 500 局（全部 M3 內容）都唔會壞', () => {
+  const stats = { lost: 0, minions: 0 };
+  for (let seed = 1; seed <= 500; seed++) {
+    const g = newGame(seed);
+    let guard = 0;
+    while (g.phase !== 'lost' && guard++ < 800) {
+      if (g.phase === 'placing') { confirmPlacing(g); continue; }
+      if (g.phase === 'rolling') { if (g.rng.int(2)) bumpRoll(g); resolveRoll(g); continue; }
+      if (startAttack(g).ok) continue;
+      if (canInteract(g)) { interact(g); continue; }
+      const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][g.rng.int(4)];
+      const r = moveHero(g, g.hero.x + dx, g.hero.y + dy);
+      if (!r.ok && (g.hero.movesLeft === 0 || g.rng.int(4) === 0)) { rest(g); endTurn(g); }
+    }
+    ok(g.hero.hp >= 0 && g.hero.hp <= g.hero.maxHp, `seed ${seed} HP 出界`);
+    ok(g.torch >= 0 && g.torch <= 24, `seed ${seed} 火把出界`);
+    if (g.phase === 'lost') stats.lost++;
+    stats.minions += g.minionsKilled;
+  }
+  ok(stats.minions > 0, '冇殺過任何 minion');
 });
 
 export default results;

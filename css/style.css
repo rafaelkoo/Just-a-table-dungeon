@@ -71,6 +71,7 @@ body { min-height: 100dvh; }
 .cell .icon { position: absolute; inset: 0; display: grid; place-items: center; font-size: clamp(14px, 5vw, 24px); }
 .cell .hero { position: absolute; inset: 0; display: grid; place-items: center; font-size: clamp(18px, 6.5vw, 30px); filter: drop-shadow(0 0 6px rgba(245,158,59,.8)); }
 .cell .hero + .icon { opacity: .25; }
+.cell.used .icon { opacity: .35; filter: grayscale(1); }
 
 .cell.reach { cursor: pointer; outline: 2px dashed var(--torch); outline-offset: -3px; }
 .cell.reach.empty { background: rgba(245, 158, 59, .08); }

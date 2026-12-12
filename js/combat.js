@@ -13,6 +13,13 @@ export function spawnGoblin(s, x = CENTER, y = CENTER) {
   return true;
 }
 
+export function spawnMinion(s, x, y, name, icon) {
+  s.enemies.push({ id: `m${s.nextEnemyId++}`, type: 'minion', x, y, hp: ENEMIES.minion.hp, name, icon });
+}
+
+// 敵人顯示用嘅名同圖示（minion 各有自己嘅名）
+export const foeInfo = (e) => ({ ...ENEMIES[e.type], ...(e.name ? { name: e.name } : {}), ...(e.icon ? { icon: e.icon } : {}) });
+
 // BFS：沿住兩邊都有門嘅房，搵去英雄嘅第一步
 export function stepToward(s, fromX, fromY, toX, toY) {
   const key = (x, y) => `${x},${y}`;
@@ -41,7 +48,7 @@ export function stepToward(s, fromX, fromY, toX, toY) {
 export function enemyActions(s, log) {
   const h = s.hero;
   for (const e of s.enemies) {
-    const def = ENEMIES[e.type];
+    const def = foeInfo(e);
     if (e.x === h.x && e.y === h.y) {
       h.hp -= def.atk;
       log(`${def.icon} ${def.name} 打中你，-${def.atk} ❤️`);

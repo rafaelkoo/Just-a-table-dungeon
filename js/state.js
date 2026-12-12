@@ -3,6 +3,7 @@ import { makeRng } from './rng.js';
 import { emptyGrid, CENTER } from './map.js';
 import { ENTRANCE, ROOMS } from './data/rooms.js';
 import { HERO } from './data/hero.js';
+import { LOOT } from './data/loot.js';
 
 export const TORCH_MAX = 24;
 
@@ -29,6 +30,8 @@ export function newGame(seed) {
     torch: TORCH_MAX,
     grid,
     deck: buildDeck(rng),
+    lootDeck: rng.shuffle(LOOT.map((l) => l.id)),
+    minionsKilled: 0,
     placing: null, // { x, y, roomId, options:[rot], idx }
     roll: null, // { kind, enemyId, stat, target, dice, bonus }（phase 'rolling'）
     enemies: [], // { id, type, x, y, hp }
