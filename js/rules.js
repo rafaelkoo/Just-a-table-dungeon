@@ -51,7 +51,7 @@ function startRoll(s, roll) {
   s.phase = 'rolling';
 }
 
-// 行入一間房之後：有敵人就停；未觸發過嘅陷阱就要擲 AGI（每個陷阱只觸發一次）
+// 行入一間房之後：有敵人就停；陷阱對每個角色各觸發一次（之後多人都適用）
 function afterEnter(s) {
   if (enemiesWithHero(s).length) {
     s.hero.movesLeft = 0;
@@ -59,8 +59,9 @@ function afterEnter(s) {
   }
   const cell = heroCell(s);
   const room = roomById(cell.roomId);
-  if (room.type === 'trap' && !cell.used) {
-    cell.used = true;
+  cell.trapHit ??= [];
+  if (room.type === 'trap' && !cell.trapHit.includes(s.hero.id)) {
+    cell.trapHit.push(s.hero.id);
     log(s, `${room.icon} 你踩中機關！`);
     startRoll(s, { kind: 'trap', stat: 'agi', target: 4, label: `避開${room.name}`, passText: '避開咗！', failText: '中招，-2 ❤️' });
   }
@@ -119,7 +120,7 @@ export function confirmPlacing(s) {
   const p = s.placing;
   const rot = p.options[p.idx];
   const room = roomById(p.roomId);
-  s.grid[p.y][p.x] = { roomId: p.roomId, rot, doors: rotate(room.doors, rot), used: false };
+  s.grid[p.y][p.x] = { roomId: p.roomId, rot, doors: rotate(room.doors, rot), used: false, trapHit: [] };
   s.hero.x = p.x; s.hero.y = p.y; s.hero.movesLeft--;
   s.placing = null;
   s.phase = 'play';

@@ -218,7 +218,7 @@ test('打低 minion：火把 +5、抽戰利品、計數 +1', () => {
   eq(g.lootDeck.length, loot - 1);
 });
 
-test('陷阱只觸發一次', () => {
+test('同一個角色中同一個陷阱只會中一次', () => {
   const g = newGame(12);
   revealNorth(g, 'spikes-b');
   eq(g.phase, 'rolling'); eq(g.roll.kind, 'trap');
@@ -227,6 +227,17 @@ test('陷阱只觸發一次', () => {
   endTurn(g);
   moveHero(g, 3, 3); moveHero(g, 3, 2);
   eq(g.phase, 'play', '第二次唔應該再觸發');
+});
+
+test('陷阱對另一個角色會再觸發一次（為多人準備）', () => {
+  const g = newGame(12);
+  revealNorth(g, 'spikes-b');
+  g.roll.dice = [6, 1]; resolveRoll(g);
+  endTurn(g);
+  moveHero(g, 3, 3);
+  g.hero.id = 'second-hero'; // 模擬第二個角色
+  moveHero(g, 3, 2);
+  eq(g.phase, 'rolling');
 });
 
 test('古泉回滿 HP，只用一次', () => {
