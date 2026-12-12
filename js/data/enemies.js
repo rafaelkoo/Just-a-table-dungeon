@@ -2,7 +2,7 @@
 export const ENEMIES = {
   goblin: { name: 'Goblin', icon: '👺', hp: 1, def: 3, atk: 1 },
   minion: { name: 'Minion', icon: '👹', hp: 3, def: 4, atk: 2 },
-  boss: { name: 'Boss', icon: '🐉', hp: 8, def: 5, atk: 3 },
+  boss: { name: 'Boss', icon: '🐉', hp: 6, def: 5, atk: 3 },
 };
 
 export const MAX_GOBLINS = 4;

@@ -10,6 +10,8 @@ export function makeRng(seed) {
   };
   return {
     next,
+    getState: () => a,
+    setState: (v) => { a = v >>> 0; },
     int: (n) => Math.floor(next() * n),
     d6: () => 1 + Math.floor(next() * 6),
     shuffle(arr) {

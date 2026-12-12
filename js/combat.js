@@ -17,6 +17,10 @@ export function spawnMinion(s, x, y, name, icon) {
   s.enemies.push({ id: `m${s.nextEnemyId++}`, type: 'minion', x, y, hp: ENEMIES.minion.hp, name, icon });
 }
 
+export function spawnBoss(s, x, y) {
+  s.enemies.push({ id: 'boss', type: 'boss', x, y, hp: ENEMIES.boss.hp });
+}
+
 // 敵人顯示用嘅名同圖示（minion 各有自己嘅名）
 export const foeInfo = (e) => ({ ...ENEMIES[e.type], ...(e.name ? { name: e.name } : {}), ...(e.icon ? { icon: e.icon } : {}) });
 

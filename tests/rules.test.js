@@ -4,7 +4,8 @@ import { rotate, N, E, S, W, SIZE, connected, hasFrontier } from '../js/map.js';
 import { moveHero, confirmPlacing, rotatePlacing, endTurn, checkMove, placingDoors, startAttack, resolveRoll, bumpRoll, rollPreview, rest } from '../js/rules.js';
 import { evaluate } from '../js/dice.js';
 import { spawnGoblin, enemyActions } from '../js/combat.js';
-import { interact, canInteract } from '../js/rules.js';
+import { interact, canInteract, lairReady } from '../js/rules.js';
+import { save, load } from '../js/storage.js';
 import { ROOMS } from '../js/data/rooms.js';
 
 const results = [];
@@ -337,6 +338,61 @@ test('隨機打 500 局（全部 M3 內容）都唔會壞', () => {
     stats.minions += g.minionsKilled;
   }
   ok(stats.minions > 0, '冇殺過任何 minion');
+});
+
+// ── M4 ──
+function killAllMinions(g) { g.minionsKilled = 3; }
+
+test('殺晒 3 隻 minion，下一間揭開嘅就係巢穴同 Boss', () => {
+  const g = newGame(21);
+  killAllMinions(g);
+  ok(lairReady(g), '應該 ready');
+  moveHero(g, 3, 2);
+  eq(g.placing.roomId, 'lair');
+  confirmPlacing(g);
+  eq(g.lairPlaced, true);
+  const boss = g.enemies.find((e) => e.type === 'boss');
+  ok(boss, '冇 Boss'); eq(boss.x, 3); eq(boss.y, 2);
+  eq(g.hero.movesLeft, 0, '入巢穴要停');
+});
+
+test('牌堆用晒都揭得到巢穴', () => {
+  const g = newGame(21);
+  g.deck = [];
+  eq(checkMove(g, 3, 2).ok, false);
+  killAllMinions(g);
+  eq(checkMove(g, 3, 2).ok, true);
+});
+
+test('打低 Boss 就贏', () => {
+  const g = newGame(21);
+  killAllMinions(g);
+  moveHero(g, 3, 2); confirmPlacing(g);
+  const boss = g.enemies.find((e) => e.type === 'boss');
+  boss.hp = 1;
+  startAttack(g); g.roll.dice = [5, 1, 1]; resolveRoll(g);
+  eq(g.phase, 'won');
+});
+
+test('Boss 喺敵人行動時打同房英雄', () => {
+  const g = newGame(21);
+  killAllMinions(g);
+  moveHero(g, 3, 2); confirmPlacing(g);
+  enemyActions(g, () => {});
+  eq(g.hero.hp, 5);
+});
+
+test('存檔再讀返，狀態同亂數都一樣', () => {
+  const mem = {};
+  globalThis.localStorage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; }, removeItem: (k) => { delete mem[k]; } };
+  const g = newGame(33);
+  moveHero(g, 3, 2); confirmPlacing(g);
+  if (g.phase === 'rolling') resolveRoll(g);
+  save(g);
+  const h = load();
+  eq(h.hero.y, g.hero.y); eq(h.deck.join(), g.deck.join());
+  eq(h.rng.d6(), g.rng.d6(), '亂數要接得返');
+  delete globalThis.localStorage;
 });
 
 export default results;

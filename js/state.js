@@ -32,6 +32,7 @@ export function newGame(seed) {
     deck: buildDeck(rng),
     lootDeck: rng.shuffle(LOOT.map((l) => l.id)),
     minionsKilled: 0,
+    lairPlaced: false,
     placing: null, // { x, y, roomId, options:[rot], idx }
     roll: null, // { kind, enemyId, stat, target, dice, bonus }（phase 'rolling'）
     enemies: [], // { id, type, x, y, hp }

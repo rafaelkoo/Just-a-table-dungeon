@@ -6,7 +6,7 @@ import { lootById } from './data/loot.js';
 import { torchEffect } from './torch.js';
 import { TORCH_MAX } from './state.js';
 import { rollDice, evaluate, FOCUS_PER_BUMP } from './dice.js';
-import { enemiesWithHero, spawnGoblin, spawnMinion, enemyActions, foeInfo } from './combat.js';
+import { enemiesWithHero, spawnGoblin, spawnMinion, spawnBoss, enemyActions, foeInfo } from './combat.js';
 
 const log = (s, text) => s.log.push({ turn: s.turn, text });
 
@@ -16,6 +16,14 @@ function lose(s, reason) {
   s.lostReason = reason;
   s.roll = null;
   log(s, `💀 ${reason}`);
+}
+
+export const lairReady = (s) => s.minionsKilled >= 3 && !s.lairPlaced;
+
+// 巢穴未出現，又冇任何門通去空位 → 輸
+function checkDeadEnd(s) {
+  if (s.phase !== 'play' || s.lairPlaced) return;
+  if (!hasFrontier(s.grid)) lose(s, '地城走到盡頭，搵唔到 Boss 嘅巢穴');
 }
 
 function checkDeath(s) {
@@ -80,7 +88,7 @@ export function checkMove(s, x, y) {
     if (!connected(s.grid, h.x, h.y, x, y)) return { ok: false, reason: '對面嗰間房冇門對返過嚟' };
     return { ok: true, kind: 'move' };
   }
-  if (s.deck.length === 0) return { ok: false, reason: '房間牌已經用晒' };
+  if (s.deck.length === 0 && !lairReady(s)) return { ok: false, reason: '房間牌已經用晒' };
   return { ok: true, kind: 'reveal' };
 }
 
@@ -94,7 +102,7 @@ export function moveHero(s, x, y) {
     return c;
   }
   const d = dirBetween(h.x, h.y, x, y);
-  const roomId = s.deck.shift();
+  const roomId = lairReady(s) ? 'lair' : s.deck.shift();
   const room = roomById(roomId);
   s.placing = { x, y, roomId, options: validRotations(room.doors, d.opp), idx: 0 };
   s.phase = 'placing';
@@ -127,8 +135,13 @@ export function confirmPlacing(s) {
     spawnMinion(s, p.x, p.y, room.name, room.icon);
     log(s, `${room.icon} ${room.name}守住呢間房！`);
   }
+  if (room.type === 'lair') {
+    s.lairPlaced = true;
+    spawnBoss(s, p.x, p.y);
+    log(s, '🐉 你搵到 Boss 嘅巢穴！佢醒咗…');
+  }
+  checkDeadEnd(s);
   if (s.phase !== 'play') return;
-  if (s.deck.length > 0 && !hasFrontier(s.grid)) { lose(s, '地城走到盡頭，冇位再擺新房'); return; }
   afterEnter(s);
 }
 
@@ -193,7 +206,7 @@ export function startAttack(s) {
   s.hero.acted = true;
   startRoll(s, {
     kind: 'attack', enemyId: enemy.id, stat: 'str', target: f.def, label: `攻擊 ${f.icon} ${f.name}（${enemy.hp} HP）`,
-    crit: true, passText: '命中！扣 1', critText: '重擊！扣 2', failText: `打唔中，會被反擊 -${f.atk} ❤️`,
+    crit: f.def + 2 <= 6, passText: '命中！扣 1', critText: '重擊！扣 2', failText: `打唔中，會被反擊 -${f.atk} ❤️`,
   });
   return { ok: true };
 }
@@ -218,12 +231,18 @@ function killEnemy(s, enemy) {
   const f = foeInfo(enemy);
   s.enemies = s.enemies.filter((e) => e !== enemy);
   log(s, `你打低咗 ${f.icon} ${f.name}！`);
+  if (enemy.type === 'boss') {
+    s.phase = 'won';
+    log(s, `🏆 第 ${s.turn} 回合，火把剩 ${s.torch} 格，你贏咗！`);
+    return;
+  }
   if (enemy.type === 'minion') {
     s.minionsKilled++;
     refillTorch(s, 5);
-    if (s.minionsKilled === 3) log(s, '🐉 三個守衛都倒下咗，地城深處傳嚟一聲咆哮…');
+    if (s.minionsKilled === 3) log(s, '🐉 三個守衛都倒下咗！下一間揭開嘅房就係 Boss 巢穴。');
   }
   drawLoot(s, 1);
+  checkDeadEnd(s);
 }
 
 export function resolveRoll(s) {

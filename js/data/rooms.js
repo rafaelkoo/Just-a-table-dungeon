@@ -19,4 +19,7 @@ export const ROOMS = [
   { id: 'minion-c', name: '鐵面看守', icon: '🛡️', doors: 15, type: 'minion' },
 ];
 
-export const roomById = (id) => (id === 'entrance' ? ENTRANCE : ROOMS.find((r) => r.id === id));
+// 三隻 minion 全部打低之後，下一間揭開嘅房就係巢穴（唔喺牌堆入面）
+export const LAIR = { id: 'lair', name: 'Boss 巢穴', icon: '🏰', doors: 1, type: 'lair' };
+
+export const roomById = (id) => (id === 'entrance' ? ENTRANCE : id === 'lair' ? LAIR : ROOMS.find((r) => r.id === id));

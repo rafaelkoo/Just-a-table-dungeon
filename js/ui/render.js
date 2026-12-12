@@ -5,6 +5,7 @@ import { TORCH_MAX } from '../state.js';
 import { reachableCells, placingDoors, canAttack, canRest, canBump, rollPreview, canInteract, interaction } from '../rules.js';
 import { SPAWN_MARKS as SPAWN, ENEMY_MARKS as ENEMY } from '../torch.js';
 import { enemiesAt, foeInfo } from '../combat.js';
+import { ENEMIES } from '../data/enemies.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -28,11 +29,13 @@ export function render(s) {
   $('torch-num').textContent = `${s.torch}/${TORCH_MAX}`;
 
   const h = s.hero;
+  const boss = s.enemies.find((e) => e.type === 'boss');
   $('stats').innerHTML =
     `<span>❤️ <b>${h.hp}</b>/${h.maxHp}</span>` +
     `<span>🎯 <b>${h.focus}</b>/${h.maxFocus}</span>` +
     `<span>👣 <b>${h.movesLeft}</b>/${h.speed}</span>` +
-    `<span>🃏 ${s.deck.length}</span>`;
+    `<span>🃏 ${s.deck.length}</span>` +
+    (boss ? `<span>🐉 <b>${boss.hp}</b>/${ENEMIES.boss.hp}</span>` : `<span>💀 ${s.minionsKilled}/3</span>`);
 
   // 地圖
   const reach = new Map(reachableCells(s).map((c) => [`${c.x},${c.y}`, c.kind]));
@@ -119,7 +122,7 @@ export function render(s) {
     $('overlay-text').textContent = s.lostReason;
   } else if (s.phase === 'won') {
     $('overlay-title').textContent = '勝利！';
-    $('overlay-text').textContent = '你打低咗 Boss。';
+    $('overlay-text').textContent = `你喺第 ${s.turn} 回合打低咗 Boss，火把仲剩 ${s.torch} 格。`;
   }
 }
 
