@@ -1,43 +1,77 @@
-// 遊戲狀態：所有嘢集中喺一個 object，規則邏輯唔掂 DOM
+// 遊戲狀態：所有嘢集中喺一個 object；規則邏輯唔掂 DOM
 import { makeRng } from './rng.js';
 import { emptyGrid, CENTER } from './map.js';
-import { ENTRANCE, ROOMS } from './data/rooms.js';
-import { HERO } from './data/hero.js';
-import { LOOT } from './data/loot.js';
+import { ENTRANCE, LAIR_DOOR, MINION_ENCOUNTERS, ROOMS, DECK_A_SIZE } from './data/rooms.js';
+import { HEROES, heroDef } from './data/heroes.js';
+import { GOBLINS, MINIONS } from './data/enemies.js';
+import { TORCH_START } from './data/torch.js';
 
-export const TORCH_MAX = 24;
-
-// Minion 房一定喺牌堆下半部份
-export function buildDeck(rng) {
-  const minions = ROOMS.filter((r) => r.type === 'minion').map((r) => r.id);
-  const others = rng.shuffle(ROOMS.filter((r) => r.type !== 'minion').map((r) => r.id));
-  const half = Math.ceil(ROOMS.length / 2);
-  const top = others.slice(0, half);
-  const bottom = rng.shuffle([...others.slice(half), ...minions]);
-  return [...top, ...bottom];
+// 原作牌堆：A（普通房）→ B（每個英雄 1 張 minion 遭遇 + 3 張普通房，洗勻）→ C（3 張普通房 + 巢穴門，洗勻）
+export function buildDeck(rng, heroCount) {
+  const pool = rng.shuffle(ROOMS.map((r) => r.id));
+  const a = pool.splice(0, DECK_A_SIZE[heroCount]);
+  const b = rng.shuffle([...MINION_ENCOUNTERS.slice(0, heroCount).map((m) => m.id), ...pool.splice(0, 3 * heroCount)]);
+  const c = rng.shuffle([...pool.splice(0, 3), LAIR_DOOR.id]);
+  return [...a, ...b, ...c];
 }
 
-export function newGame(seed) {
-  const rng = makeRng(seed);
-  const grid = emptyGrid();
-  grid[CENTER][CENTER] = { roomId: ENTRANCE.id, rot: 0, doors: ENTRANCE.doors };
+export function makeHero(id, i) {
+  const d = heroDef(id);
   return {
-    seed,
-    rng, // 唔會存檔；讀檔時用 seed + rngCalls 重建（M4）
-    turn: 1,
-    phase: 'play', // 'play' | 'placing' | 'rolling' | 'won' | 'lost'
-    hero: { ...HERO, x: CENTER, y: CENTER, movesLeft: HERO.speed, acted: false },
-    torch: TORCH_MAX,
-    grid,
-    deck: buildDeck(rng),
-    lootDeck: rng.shuffle(LOOT.map((l) => l.id)),
-    minionsKilled: 0,
-    lairPlaced: false,
-    placing: null, // { x, y, roomId, options:[rot], idx }
-    roll: null, // { kind, enemyId, stat, target, dice, bonus }（phase 'rolling'）
-    enemies: [], // { id, type, x, y, hp }
-    nextEnemyId: 1,
-    lostReason: null,
-    log: [{ turn: 1, text: '你踏入地城，火把仲有 24 格。' }],
+    id: d.id, seat: i,
+    hp: d.maxHp, focus: d.maxFocus,
+    x: CENTER, y: CENTER,
+    movesLeft: 0, acted: false, unconscious: false,
+    blocked: false, // 今個回合行入咗有敵人嘅房（唔可以傳送走）
+    usedFree: [], // 今個回合用過嘅房間免費功能（每間每回合一次）
   };
+}
+
+export function newGame(seed, opts = {}) {
+  const rng = makeRng(seed);
+  const count = opts.heroIds?.length || opts.count || 2;
+  const ids = opts.heroIds || rng.shuffle(HEROES.map((h) => h.id)).slice(0, count);
+  const grid = emptyGrid();
+  grid[CENTER][CENTER] = { card: ENTRANCE.id, rot: 0, doors: ENTRANCE.doors, disarmed: false };
+  const s = {
+    v: 2,
+    seed,
+    rng,
+    act: 1,
+    phase: 'play', // play | placing | rolling | targeting | act1done | lost
+    turn: 1,
+    active: 0,
+    heroes: ids.map(makeHero),
+    torch: TORCH_START[count],
+    torchStart: TORCH_START[count],
+    grid,
+    deck: buildDeck(rng, count),
+    goblinDeck: rng.shuffle(GOBLINS.map((g) => g.id)),
+    goblinDiscard: [],
+    minionDeck: rng.shuffle(MINIONS.map((m) => m.id)),
+    enemies: [], // { id, kind, card, x, y, hp, slot }
+    nextId: 1,
+    minionsKilled: 0,
+    lairDoor: null, // {x,y}
+    lootOwed: 0, // P2 先有戰利品／法術：暫時記低應得幾多張
+    spellOwed: 0,
+    placing: null,
+    roll: null,
+    targeting: null,
+    lostReason: null,
+    log: [],
+  };
+  startTurn(s);
+  s.log.push({ turn: 1, text: `${ids.map((id) => heroDef(id).name).join('、')}踏入地城。` });
+  return s;
+}
+
+// 由 rules.js 用；放喺度係為咗開局都用得
+export function startTurn(s) {
+  const h = s.heroes[s.active];
+  h.movesLeft = heroDef(h.id).speed;
+  h.acted = false;
+  h.blocked = false;
+  h.usedFree = [];
+  h.freeLocked = false;
 }

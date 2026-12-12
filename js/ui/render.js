@@ -1,129 +1,152 @@
 // 畫面：只讀狀態，唔改狀態
 import { SIZE, N, E, S, W } from '../map.js';
-import { roomById } from '../data/rooms.js';
-import { TORCH_MAX } from '../state.js';
-import { reachableCells, placingDoors, canAttack, canRest, canBump, rollPreview, canInteract, interaction } from '../rules.js';
-import { SPAWN_MARKS as SPAWN, ENEMY_MARKS as ENEMY } from '../torch.js';
-import { enemiesAt, foeInfo } from '../combat.js';
-import { ENEMIES } from '../data/enemies.js';
+import { cardById } from '../data/rooms.js';
+import { heroDef, STAT_NAMES } from '../data/heroes.js';
+import { enemyDef } from '../data/enemies.js';
+import { ACT1 } from '../data/torch.js';
+import { enemiesAt, goblinCount } from '../enemies.js';
+import {
+  activeHero, reachableCells, placingDoors, rollPreview, canNudge, attackTargets, canSearch, canDisarm,
+  canRest, freeAction, canEnterLair, targetCells, torchLeft,
+} from '../rules.js';
 
 const $ = (id) => document.getElementById(id);
-
+const TORCH_ICON = { g: '👺', e: '⚔️', skull: '💀' };
 
 function doorsHtml(doors) {
-  return (doors & N ? '<span class="door n"></span>' : '') +
-    (doors & E ? '<span class="door e"></span>' : '') +
-    (doors & S ? '<span class="door s"></span>' : '') +
-    (doors & W ? '<span class="door w"></span>' : '');
+  return (doors & N ? '<span class="door n"></span>' : '') + (doors & E ? '<span class="door e"></span>' : '') +
+    (doors & S ? '<span class="door s"></span>' : '') + (doors & W ? '<span class="door w"></span>' : '');
 }
 
-export function render(s) {
-  // 火把
-  const bar = $('torch-bar');
-  let barHtml = '';
-  for (let i = 1; i <= TORCH_MAX; i++) {
-    const cls = [i <= s.torch ? 'lit' : '', SPAWN.includes(i) ? 'mark' : '', ENEMY.includes(i) ? 'mark enemy' : ''].join(' ');
-    barHtml += `<i class="${cls}"></i>`;
-  }
-  bar.innerHTML = barHtml;
-  $('torch-num').textContent = `${s.torch}/${TORCH_MAX}`;
+export function render(s, ui = {}) {
+  const act = activeHero(s);
 
-  const h = s.hero;
-  const boss = s.enemies.find((e) => e.type === 'boss');
-  $('stats').innerHTML =
-    `<span>❤️ <b>${h.hp}</b>/${h.maxHp}</span>` +
-    `<span>🎯 <b>${h.focus}</b>/${h.maxFocus}</span>` +
-    `<span>👣 <b>${h.movesLeft}</b>/${h.speed}</span>` +
-    `<span>🃏 ${s.deck.length}</span>` +
-    (boss ? `<span>🐉 <b>${boss.hp}</b>/${ENEMIES.boss.hp}</span>` : `<span>💀 ${s.minionsKilled}/3</span>`);
+  // 火把：已燒過嘅格變暗；下一格亮起
+  $('torch-bar').innerHTML = ACT1.map((t, i) => {
+    const cls = ['t', i < s.torch ? 'gone' : '', i === s.torch ? 'now' : '', i === s.torchStart ? 'start' : '', t ? `fx-${t}` : ''].join(' ');
+    return `<i class="${cls}">${TORCH_ICON[t] || ''}</i>`;
+  }).join('');
+  $('torch-num').textContent = `${torchLeft(s)}`;
+
+  // 英雄
+  $('heroes').innerHTML = s.heroes.map((h) => {
+    const d = heroDef(h.id);
+    const on = h === act;
+    return `<div class="hero-card ${on ? 'on' : ''} ${h.unconscious ? 'ko' : ''}">
+      <div class="hc-top"><span class="hc-icon">${d.icon}</span><b>${d.name}</b><small>${d.title}</small></div>
+      <div class="hc-stats">❤️${h.hp}/${d.maxHp} 🎯${h.focus}/${d.maxFocus} 🛡${d.def}${on ? ` 👣${h.movesLeft}` : ''}</div>
+      <div class="hc-dice">💪${d.str} 🏃${d.agi} 🧠${d.int} · ${d.weapon.name}${d.weapon.mod ? (d.weapon.mod > 0 ? '+' : '') + d.weapon.mod : ''}</div>
+    </div>`;
+  }).join('');
+
+  // 敵人一覽
+  const foes = s.enemies.map((e) => {
+    const d = enemyDef(e);
+    const extra = e.kind === 'goblin' ? `${e.slot}號 防${d.def}` : `❤️${e.hp}/${d.hp} 防${d.def}`;
+    return `<span class="foe">${d.icon}${d.name} <small>${extra}</small></span>`;
+  });
+  $('foes').innerHTML = `<span class="foe-count">👺 ${goblinCount(s)}/4 · 守衛 ${s.minionsKilled}/${s.heroes.length}</span>${foes.join('')}`;
 
   // 地圖
   const reach = new Map(reachableCells(s).map((c) => [`${c.x},${c.y}`, c.kind]));
+  const targets = new Set(targetCells(s).map((c) => `${c.x},${c.y}`));
   const p = s.placing;
   let html = '';
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const cell = s.grid[y][x];
-      const key = `${x},${y}`;
+      const k = `${x},${y}`;
       const cls = ['cell'];
       let inner = '';
-      if (cell) {
-        const room = roomById(cell.roomId);
+      let label = '未探索';
+      const showCard = cell ? cardById(cell.card) : p && p.x === x && p.y === y ? cardById(p.card) : null;
+      if (showCard) {
+        const doors = cell ? cell.doors : placingDoors(s);
         cls.push('room');
-        if (cell.used || cell.disarmed) cls.push('used');
-        inner += `<span class="walls"></span>${doorsHtml(cell.doors)}`;
-        if (h.x === x && h.y === y) inner += `<span class="hero">${h.icon}</span>`;
-        inner += `<span class="icon">${room.icon}</span>`;
-        const foes = enemiesAt(s, x, y);
-        if (foes.length) inner += `<span class="foes">${foes.map((e) => foeInfo(e).icon).join('')}</span>`;
-      } else if (p && p.x === x && p.y === y) {
-        const room = roomById(p.roomId);
-        cls.push('room', 'preview');
-        inner += `<span class="walls"></span>${doorsHtml(placingDoors(s))}<span class="icon">${room.icon}</span>`;
+        if (!cell) cls.push('preview');
+        if (cell?.disarmed) cls.push('used');
+        if (showCard.trap && !cell?.disarmed) cls.push('trap');
+        label = showCard.name;
+        inner += `<span class="walls"></span>${doorsHtml(doors)}<span class="icon">${showCard.icon}</span>`;
+        const hs = s.heroes.filter((h) => h.x === x && h.y === y);
+        if (hs.length) inner += `<span class="heroes-here">${hs.map((h) => `<span class="${h === act ? 'me' : ''} ${h.unconscious ? 'ko' : ''}">${heroDef(h.id).icon}</span>`).join('')}</span>`;
+        const es = enemiesAt(s, x, y);
+        if (es.length) inner += `<span class="foes-here">${es.map((e) => enemyDef(e).icon).join('')}</span>`;
       }
-      if (reach.has(key)) cls.push('reach', reach.get(key) === 'reveal' ? 'empty' : '');
-      const label = cell ? roomById(cell.roomId).name : '未探索';
+      if (reach.has(k)) cls.push('reach', reach.get(k) === 'reveal' ? 'empty' : '');
+      if (targets.has(k)) cls.push('target');
       html += `<button class="${cls.join(' ')}" data-x="${x}" data-y="${y}" aria-label="${label}">${inner}</button>`;
     }
   }
   $('board').innerHTML = html;
 
-  // 擺房面板
-  const panel = $('placing');
-  panel.hidden = !p;
+  // 面板
+  const show = (id, on) => { $(id).hidden = !on; };
+  show('placing', !!p);
   if (p) {
-    const room = roomById(p.roomId);
-    $('placing-icon').textContent = room.icon;
-    $('placing-name').textContent = room.name;
-    $('placing-hint').textContent = p.options.length > 1
-      ? `有 ${p.options.length} 個方向擺得落，撳 ⟳ 轉`
-      : '只得一個方向擺得落';
+    const c = cardById(p.card);
+    $('placing-head').innerHTML = `${c.icon} <b>${c.name}</b>${p.options.length > 1 ? ` · 有 ${p.options.length} 個方向` : ''}`;
     $('btn-rotate').disabled = p.options.length < 2;
   }
-  // 擲骰面板
+
   const r = s.roll;
-  $('roll').hidden = !r;
-  $('actions').hidden = !!p || !!r;
+  show('roll', !!r);
   if (r) {
-    const ev = rollPreview(s);
-    const statName = { str: '力量', agi: '敏捷', int: '智力' }[r.stat];
-    $('roll-head').innerHTML = `${statName}檢定 · ${r.label} · 目標 <b>${r.target}</b>${r.crit ? `（≥ ${r.target + 2} 扣 2）` : ''}`;
-    $('dice').innerHTML = r.dice.map((d, i) => {
-      const kept = i === ev.keptIdx;
-      const val = kept ? ev.kept : d;
-      const cls = ['die', kept ? 'kept' : '', !kept && d === 6 ? 'six' : ''].join(' ');
-      const style = r.bonus ? ' style="animation:none"' : '';
-      return `<span class="${cls}"${style}>${val}${kept && r.bonus ? `<sup>+${r.bonus}</sup>` : ''}</span>`;
-    }).join('');
-    const pass = ev.kept >= r.target;
+    const pv = rollPreview(s);
+    const d = heroDef(act.id);
+    $('roll-head').innerHTML = `${d.icon} ${d.name} · ${r.label}<br><small>${STAT_NAMES[r.stat]} ${r.dice.length} 粒骰${r.mod ? `，修正 ${r.mod > 0 ? '+' : ''}${r.mod}` : ''} · ${r.kind === 'attack' ? `總數要大過防禦 <b>${r.target}</b>` : `目標 <b>${r.target}</b>`}</small>`;
+    $('dice').innerHTML = r.dice.map((v, i) => {
+      const role = i === pv.resultIdx ? 'result' : pv.used.includes(i) ? 'plus' : 'spare';
+      const gain = role === 'spare' && pv.pass ? (v <= 4 ? '+🎯' : v === 6 ? '+❤️' : '') : '';
+      return `<div class="die-wrap">
+        <button class="nudge" data-die="${i}" data-dir="1" ${canNudge(s, i, 1) ? '' : 'disabled'}>▲</button>
+        <span class="die ${role}">${v}${v <= 2 ? '<sup>+</sup>' : ''}</span>
+        <button class="nudge" data-die="${i}" data-dir="-1" ${canNudge(s, i, -1) ? '' : 'disabled'}>▼</button>
+        <small class="gain">${gain}</small>
+      </div>`;
+    }).join('') + (r.enemyDie !== undefined ? `<div class="die-wrap enemy"><small>敵人骰</small><span class="die enemy-die">${r.enemyDie === 'shield' ? '🛡️' : r.enemyDie === 'torch' ? '🔥' : r.enemyDie}</span></div>` : '');
     const res = $('roll-result');
-    res.className = `roll-result ${pass ? 'pass' : 'fail'}`;
-    res.textContent = !pass ? r.failText : (r.crit && ev.kept >= r.target + 2 ? r.critText : r.passText);
-    $('btn-bump').disabled = !canBump(s);
+    res.className = `roll-result ${pv.pass ? 'pass' : 'fail'}`;
+    res.textContent = r.kind === 'attack'
+      ? (pv.damage ? `總數 ${pv.total} − 防禦 ${r.target} = ${pv.damage} 傷害` : `總數 ${pv.total}，打唔入（要大過 ${r.target}）`)
+      : `總數 ${pv.total}：${pv.pass ? '成功' : `失敗${r.failText ? `，${r.failText}` : ''}`}`;
+    $('roll-note').textContent = `▲▼ 每次用 2 🎯（而家 ${act.focus}）。1 同 2 嘅骰可以加落結果度。`;
   }
-  $('btn-attack').disabled = !canAttack(s);
+
+  show('targeting', !!s.targeting);
+  if (s.targeting) $('targeting-head').textContent = s.targeting.kind === 'teleport' ? '🔮 撳一間已揭開嘅房傳送過去（2 🎯）' : '⛓️ 撳一間有 goblin 嘅房（4 🎯）';
+
+  show('pick', !!ui.picking);
+  if (ui.picking) {
+    $('pick-list').innerHTML = attackTargets(s).map((e) => {
+      const d = enemyDef(e);
+      return `<button class="btn" data-enemy="${e.id}">${d.icon} ${d.name}（防 ${d.def}${e.kind === 'minion' ? `，❤️${e.hp}` : ''}）</button>`;
+    }).join('');
+  }
+
+  const busy = !!(p || r || s.targeting || ui.picking);
+  show('actions', !busy);
+  $('btn-attack').disabled = !attackTargets(s).length;
+  const disarmable = canDisarm(s);
+  $('btn-room').textContent = disarmable ? '🔧 拆陷阱' : '🔍 搜索';
+  $('btn-room').disabled = !(disarmable || canSearch(s));
   $('btn-rest').disabled = !canRest(s);
-  const it = interaction(s);
-  const ib = $('btn-interact');
-  ib.textContent = it ? `${it.icon} ${it.label}` : '✋ 互動';
-  ib.title = it ? it.hint : '呢間房冇嘢做';
-  ib.disabled = !canInteract(s);
+  const fa = freeAction(s);
+  $('btn-free').hidden = !fa;
+  if (fa) { $('btn-free').textContent = `✨ ${fa.label}（免費）`; $('btn-free').disabled = !fa.ok; $('btn-free').title = fa.ok ? fa.hint : fa.reason; }
+  $('btn-lair').hidden = !s.lairDoor || s.minionsKilled < s.heroes.length;
+  $('btn-lair').disabled = !canEnterLair(s);
   $('btn-end').disabled = s.phase !== 'play';
+  $('btn-end').textContent = `完結 ${heroDef(act.id).name} 嘅回合 ▸`;
 
-  // 紀錄（新嘅喺上面）
-  $('log').innerHTML = s.log.slice(-30).reverse().map((l) => `<p>${l.text}</p>`).join('');
+  $('log').innerHTML = s.log.slice(-40).reverse().map((l) => `<p>${l.text}</p>`).join('');
   $('seed').textContent = `Seed ${s.seed}`;
+  $('owed').textContent = s.lootOwed || s.spellOwed ? `🎁 待領：戰利品 ${s.lootOwed}、法術 ${s.spellOwed}` : '';
 
-  // 輸贏
   const ov = $('overlay');
-  ov.hidden = !(s.phase === 'lost' || s.phase === 'won');
-  if (s.phase === 'lost') {
-    $('overlay-title').textContent = '冒險失敗';
-    $('overlay-text').textContent = s.lostReason;
-  } else if (s.phase === 'won') {
-    $('overlay-title').textContent = '勝利！';
-    $('overlay-text').textContent = `你喺第 ${s.turn} 回合打低咗 Boss，火把仲剩 ${s.torch} 格。`;
-  }
+  ov.hidden = !(s.phase === 'lost' || s.phase === 'act1done');
+  if (s.phase === 'lost') { $('overlay-title').textContent = '冒險失敗'; $('overlay-text').textContent = s.lostReason; }
+  if (s.phase === 'act1done') { $('overlay-title').textContent = 'Act 1 完成！'; $('overlay-text').textContent = `第 ${s.turn} 輪入到巢穴，火把仲剩 ${torchLeft(s)} 格。Boss 戰喺 P3 先有。`; }
 }
 
 let toastTimer;
@@ -135,3 +158,4 @@ export function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
 }
+
