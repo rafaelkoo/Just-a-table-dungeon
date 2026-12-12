@@ -156,8 +156,7 @@ js/
   data/
     hero.js  rooms.js  enemies.js  loot.js
   ui/
-    render.js      畫地圖同狀態條
-    input.js       撳格、撳掣
+    render.js      畫地圖同狀態條（撳格、撳掣暫時放喺 main.js）
 tests/
   run.html         直接喺瀏覽器開，跑規則測試（唔使 Node）
 ```

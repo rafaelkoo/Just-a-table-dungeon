@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>規則測試</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #14110f; color: #efe3cf; padding: 16px; }
+    li { margin: 4px 0; } .bad { color: #e46b5b; }
+  </style>
+</head>
+<body>
+  <h1>規則測試</h1>
+  <p id="sum">跑緊…</p>
+  <ul id="list"></ul>
+  <script type="module">
+    import results from './rules.test.js';
+    const fail = results.filter((r) => !r.ok);
+    document.getElementById('sum').textContent = `${results.length - fail.length}/${results.length} 通過`;
+    document.getElementById('list').innerHTML = results
+      .map((r) => `<li class="${r.ok ? '' : 'bad'}">${r.ok ? '✅' : '❌'} ${r.name}${r.ok ? '' : ' — ' + r.err}</li>`)
+      .join('');
+  </script>
+</body>
+</html>

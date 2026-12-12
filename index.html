@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14110f">
+  <title>Just a table dungeon</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main id="app">
+    <header class="hud">
+      <div class="torch">
+        <span class="torch-label">🔥 火把</span>
+        <div class="torch-bar" id="torch-bar"></div>
+        <span class="torch-num" id="torch-num"></span>
+      </div>
+      <div class="stats" id="stats"></div>
+    </header>
+
+    <section class="board-wrap">
+      <div class="board" id="board" aria-label="地城地圖"></div>
+    </section>
+
+    <section class="placing" id="placing" hidden>
+      <div class="placing-card">
+        <span class="placing-icon" id="placing-icon"></span>
+        <div>
+          <div class="placing-name" id="placing-name"></div>
+          <div class="placing-hint" id="placing-hint"></div>
+        </div>
+      </div>
+      <div class="placing-btns">
+        <button id="btn-rotate" class="btn">⟳ 轉方向</button>
+        <button id="btn-confirm" class="btn btn-main">✓ 擺低</button>
+      </div>
+    </section>
+
+    <section class="actions" id="actions">
+      <button class="btn" data-action="attack" disabled title="M2 先有">⚔️ 攻擊</button>
+      <button class="btn" data-action="interact" disabled title="M3 先有">✋ 互動</button>
+      <button class="btn" data-action="rest" disabled title="M2 先有">💤 休息</button>
+      <button class="btn btn-main" id="btn-end">完結回合 ▸</button>
+    </section>
+
+    <section class="log" id="log" aria-live="polite"></section>
+
+    <footer class="foot">
+      <span id="seed"></span>
+      <button class="link" id="btn-new">新一局</button>
+    </footer>
+  </main>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="overlay-box">
+      <h2 id="overlay-title"></h2>
+      <p id="overlay-text"></p>
+      <button class="btn btn-main" id="btn-again">再玩一次</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
