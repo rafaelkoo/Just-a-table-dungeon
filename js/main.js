@@ -1,9 +1,14 @@
 // 入口：接駁畫面同規則
 import { newGame } from './state.js';
 import { randomSeed } from './rng.js';
+import { lootById } from './data/loot.js';
+import { spellById } from './data/spells.js';
+import { STAT_NAMES } from './data/heroes.js';
+import { enemyDef } from './data/enemies.js';
 import {
-  moveHero, rotatePlacing, confirmPlacing, endTurn, startAttack, attackTargets, resolveRoll, nudgeDie,
-  rest, search, disarm, canDisarm, useFree, chooseTarget, cancelTargeting, enterLair, activeHero,
+  moveHero, rotatePlacing, confirmPlacing, endTurn, startAttack, attackChoices, resolveRoll, nudgeDie, rest, search,
+  disarm, canDisarm, useFree, chooseTarget, cancelTargeting, enterLair, activeHero, castChoices, startCast,
+  toggleRollOption, takeReward, equipOffer, makeChoice, useAbility, discardGear, cancelAttackPick,
 } from './rules.js';
 import { render, toast } from './ui/render.js';
 import { save, load, clearSave } from './storage.js';
@@ -12,7 +17,7 @@ import { save, load, clearSave } from './storage.js';
 const params = new URLSearchParams(location.search);
 const urlSeed = Number(params.get('seed'));
 let state = (!urlSeed && load()) || newGame(urlSeed || randomSeed());
-const ui = { picking: false };
+const ui = { pick: null };
 
 const update = () => {
   render(state, ui);
@@ -21,19 +26,19 @@ const update = () => {
 };
 const $ = (id) => document.getElementById(id);
 const act = (fn) => () => { const r = fn(state); if (r && r.ok === false) toast(r.reason); update(); };
+const openPick = (title, items) => { ui.pick = { title, items }; update(); };
+const closePick = () => { ui.pick = null; };
+const run = (fn) => { const r = fn(); if (r && r.ok === false) toast(r.reason); };
 
 $('board').addEventListener('click', (e) => {
   const btn = e.target.closest('.cell');
-  if (!btn) return;
+  if (!btn || ui.pick) return;
   const x = Number(btn.dataset.x), y = Number(btn.dataset.y);
-  if (state.phase === 'targeting') {
-    const r = chooseTarget(state, x, y);
-    if (!r.ok) toast(r.reason);
-  } else if (state.phase === 'play') {
+  if (state.phase === 'targeting') run(() => chooseTarget(state, x, y));
+  else if (state.phase === 'play') {
     const h = activeHero(state);
     if (x === h.x && y === h.y) return;
-    const r = moveHero(state, x, y);
-    if (!r.ok) toast(r.reason);
+    run(() => moveHero(state, x, y));
   }
   update();
 });
@@ -44,38 +49,101 @@ $('dice').addEventListener('click', (e) => {
   nudgeDie(state, Number(b.dataset.die), Number(b.dataset.dir));
   update();
 });
+$('roll-opts').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-opt]');
+  if (!b) return;
+  toggleRollOption(state, b.dataset.opt);
+  update();
+});
 
 $('btn-rotate').addEventListener('click', act(rotatePlacing));
 $('btn-confirm').addEventListener('click', act(confirmPlacing));
 $('btn-resolve').addEventListener('click', act(resolveRoll));
 $('btn-rest').addEventListener('click', act(rest));
 $('btn-room').addEventListener('click', act((s) => (canDisarm(s) ? disarm(s) : search(s))));
-$('btn-free').addEventListener('click', act(useFree));
 $('btn-lair').addEventListener('click', act(enterLair));
 $('btn-end').addEventListener('click', act(endTurn));
 $('btn-cancel-target').addEventListener('click', act(cancelTargeting));
+$('btn-choice-move').addEventListener('click', act((s) => makeChoice(s, 'move')));
+$('btn-choice-act').addEventListener('click', act((s) => makeChoice(s, 'act')));
 
-// 攻擊：同房得一隻就直接打；多過一隻就俾你揀
-$('btn-attack').addEventListener('click', () => {
-  const t = attackTargets(state);
-  if (t.length > 1) ui.picking = true;
-  else { const r = startAttack(state); if (!r.ok) toast(r.reason); }
-  update();
+$('reward-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-reward]');
+  if (b) { takeReward(state, Number(b.dataset.reward)); update(); }
 });
-$('pick-list').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-enemy]');
+$('equip-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-equip]');
+  if (b) { equipOffer(state, Number(b.dataset.equip)); update(); }
+});
+
+$('free-row').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-free]');
   if (!b) return;
-  ui.picking = false;
-  startAttack(state, b.dataset.enemy);
+  run(() => (b.dataset.free === 'room' ? useFree(state) : useAbility(state, b.dataset.free)));
   update();
 });
-$('btn-cancel-pick').addEventListener('click', () => { ui.picking = false; update(); });
+
+// 攻擊：列出所有武器 × 目標
+$('btn-attack').addEventListener('click', () => {
+  const list = attackChoices(state);
+  if (list.length === 1) { run(() => startAttack(state, list[0].key)); update(); return; }
+  openPick('揀武器同目標', list.map((c) => ({ label: c.label, ok: c.ok, run: () => startAttack(state, c.key) })));
+});
+
+// 施法：先揀法術，再揀目標
+$('btn-cast').addEventListener('click', () => {
+  const list = castChoices(state);
+  openPick('揀法術或者能力', list.map((c) => ({
+    label: `${c.icon} ${c.name}`, sub: `${STAT_NAMES[c.stat]} ${c.target}，${c.cost} 🎯 · ${c.ok ? c.text : c.reason}`, ok: c.ok,
+    run: () => {
+      if (c.targets && c.targets.length > 1 && c.effect.targets !== 2) {
+        openPick(`${c.name}：揀目標`, c.targets.map((t) => ({ label: `${enemyDef(t).icon} ${enemyDef(t).name}${t.kind === 'minion' ? `（❤️${t.hp}）` : ''}`, run: () => startCast(state, c.key, t.id) })));
+        return 'keep';
+      }
+      return startCast(state, c.key);
+    },
+  })));
+});
+
+// 裝備：睇同棄
+$('btn-gear').addEventListener('click', () => {
+  const h = activeHero(state);
+  const items = [];
+  for (const slot of ['hand', 'garb', 'trinket', 'spell']) {
+    h.loot[slot].forEach((x, i) => {
+      const id = slot === 'hand' ? x.id : x;
+      const c = slot === 'spell' ? spellById(id) : lootById(id);
+      const sub = slot === 'spell' ? `${STAT_NAMES[c.stat]} ${c.target}，${c.cost} 🎯 · ${c.text}` : c.text;
+      items.push({ label: `棄掉 ${c.icon} ${c.name}`, sub, run: () => discardGear(state, slot, i) });
+    });
+  }
+  if (!items.length) { toast('未有任何裝備'); return; }
+  openPick('身上裝備（撳一件就棄掉，係免費行動）', items);
+});
+
+$('pick-list').addEventListener('click', (e) => {
+  const atk = e.target.closest('[data-attack]');
+  if (atk) { run(() => startAttack(state, atk.dataset.attack)); update(); return; }
+  const b = e.target.closest('[data-pick]');
+  if (!b || !ui.pick) return;
+  const it = ui.pick.items[Number(b.dataset.pick)];
+  closePick();
+  const r = it.run();
+  if (r === 'keep') return;
+  if (r && r.ok === false) toast(r.reason);
+  update();
+});
+$('btn-cancel-pick').addEventListener('click', () => {
+  if (state.phase === 'attackPick') cancelAttackPick(state);
+  closePick();
+  update();
+});
 
 const restart = (ask) => {
   if (ask && state.phase !== 'lost' && state.phase !== 'act1done' && state.turn > 1 && !confirm('放棄呢局，開新一局？')) return;
   clearSave();
   state = newGame(randomSeed());
-  ui.picking = false;
+  ui.pick = null;
   history.replaceState(null, '', location.pathname);
   update();
 };

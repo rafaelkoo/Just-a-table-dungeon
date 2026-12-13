@@ -109,8 +109,21 @@ body { min-height: 100dvh; }
 .roll-note { font-size: 12px; color: var(--muted); text-align: center; }
 
 /* 掣 */
-.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .actions .wide { grid-column: 1 / -1; }
+.actions .span3 { grid-column: span 3; }
+.free-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.free-row:empty { display: none; }
+.free-row .btn { flex: 1 1 auto; font-size: 13px; padding: 8px 6px; border-style: dashed; }
+.roll-opts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.roll-opts:empty { display: none; }
+.roll-opts .btn { font-size: 13px; padding: 7px 8px; }
+.roll-opts .btn.on { background: #4a3a1a; border-color: var(--torch); }
+.btn-col .btn { text-align: left; font-size: 14px; }
+.btn-col .btn small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.card-info { background: var(--stone-hi); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.card-info b { font-size: 15px; }
+.hc-gear { font-size: 13px; letter-spacing: 1px; min-height: 16px; }
 .btn {
   font: inherit; font-size: 15px; padding: 11px 8px; border-radius: 8px;
   border: 1px solid var(--stone-hi); background: var(--stone); color: var(--ink);
@@ -134,3 +147,4 @@ body { min-height: 100dvh; }
 
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #000; color: var(--ink); padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .toast.show { opacity: .9; }
+.hc-dice .covered { text-decoration: line-through; opacity: .5; }

@@ -69,7 +69,7 @@ export function moveToward(s, e, steps) {
 }
 
 // 火把觸發嘅敵人行動：goblin（1→4 號位）→ minion（出場次序）
-// fx = { damage(h, hp, focus), addGoblin(x, y), log(text) }；敵人行動嘅傷害唔受防禦影響
+// fx = { damage(h, hp, focus), addGoblin(x, y), discardLoot(h), log(text) }；敵人行動嘅傷害唔受防禦影響
 export function enemyActions(s, fx) {
   const goblins = s.enemies.filter((e) => e.kind === 'goblin').sort((a, b) => a.slot - b.slot);
   const minions = s.enemies.filter((e) => e.kind === 'minion');
@@ -102,7 +102,7 @@ export function enemyActions(s, fx) {
     const hit = m.act.scope === 'room' ? heroesAt(s, e.x, e.y) : heroesWithin(s, e.x, e.y, 1);
     if (hit.length) {
       fx.log(`${m.icon} ${m.name}發動攻擊！`);
-      hit.forEach((h) => fx.damage(h, m.act.hp, m.act.focus || 0));
+      hit.forEach((h) => { fx.damage(h, m.act.hp, m.act.focus || 0); if (m.act.discardLoot) fx.discardLoot(h); });
       if (m.act.goblin) fx.addGoblin(e.x, e.y);
     }
   }

@@ -8,6 +8,8 @@ import { heroDef } from '../js/data/heroes.js';
 import {
   activeHero, moveHero, confirmPlacing, endTurn, startAttack, resolveRoll, nudgeDie, canNudge, rollPreview,
   rest, search, canSearch, canEnterLair, enterLair, cancelTargeting, frontierCells, freeAction, useFree,
+  rewardOptions, takeReward, equipOptions, equipOffer, makeChoice, castChoices, startCast, attackChoices,
+  rollOptions, toggleRollOption, chooseTarget, targetCells,
 } from '../js/rules.js';
 
 // 由英雄位置沿通路搵去目標格嘅第一步
@@ -23,8 +25,28 @@ function stepTo(g, h, goals) {
 
 function step(g) {
   if (g.phase === 'placing') return confirmPlacing(g);
-  if (g.phase === 'targeting') return cancelTargeting(g);
+  if (g.phase === 'targeting') {
+    const cells = targetCells(g);
+    return cells.length ? chooseTarget(g, cells[0].x, cells[0].y) : cancelTargeting(g);
+  }
+  if (g.phase === 'reward') {
+    const opts = rewardOptions(g);
+    const h = activeHero(g);
+    const wantSpell = heroDef(h.id).int >= 3;
+    let i = opts.findIndex((o) => o.kind === 'draw' && o.deck === (wantSpell ? 'spell' : 'loot'));
+    if (i < 0) i = opts.findIndex((o) => o.kind === 'draw' || o.kind === 'pick');
+    if (i < 0) i = opts.findIndex((o) => o.kind === 'alt');
+    return takeReward(g, i < 0 ? opts.length - 1 : i);
+  }
+  if (g.phase === 'equip') {
+    const opts = equipOptions(g);
+    const i = opts.findIndex((o) => o.kind === 'equip');
+    return equipOffer(g, i < 0 ? opts.length - 1 : i);
+  }
+  if (g.phase === 'choice') return makeChoice(g, 'act');
+  if (g.phase === 'attackPick') { const c = attackChoices(g, g.pendingAttack.type)[0]; return c ? startAttack(g, c.key) : (g.phase = 'play', g.pendingAttack = null); }
   if (g.phase === 'rolling') {
+    for (const o of rollOptions(g)) if (o.key === 'rage' && !o.on && o.ok && !rollPreview(g).pass) toggleRollOption(g, 'rage');
     // 未夠就用專注推高結果骰
     for (let i = 0; i < 6 && !rollPreview(g).pass; i++) {
       const idx = rollPreview(g).resultIdx;
@@ -37,7 +59,12 @@ function step(g) {
   const d = heroDef(h.id);
   if (canEnterLair(g)) return enterLair(g);
   if (!h.acted && !h.unconscious) {
-    if (enemiesAt(g, h.x, h.y).length && h.hp > 2) return startAttack(g);
+    const spell = castChoices(g).find((c) => c.ok && ['dmg', 'aoe', 'rain'].includes(c.effect.kind) && h.focus >= c.cost + 1);
+    if (spell && h.hp > 2) return startCast(g, spell.key);
+    if (attackChoices(g).length && h.hp > 2) {
+      const best = attackChoices(g).filter((c) => c.ok).sort((a, b) => b.opt.mod - a.opt.mod)[0];
+      if (best) return startAttack(g, best.key);
+    }
     if (h.hp <= 2) return rest(g);
     const k = `${h.x},${h.y}`;
     g._searched ??= new Set();
