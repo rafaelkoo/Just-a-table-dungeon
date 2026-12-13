@@ -496,6 +496,8 @@ function resolveSearch(s, h, card, pass, tag) {
     else log(s, `🕯️ ${tag}，冇反應。`);
   } else if (eff === 'loot') {
     if (pass) { log(s, `${card.icon} ${tag}，可以喺棄牌區撿嘢。`); reward(s, 'pickup'); } else log(s, `${card.icon} ${tag}，乜都冇。`);
+  } else if (eff === 'graveyard') {
+    if (pass) { log(s, `🪦 ${tag}，墓碑下面有嘢。`); raiseTorch(s, 1); reward(s, 'pickup', 'loot'); } else log(s, `🪦 ${tag}，乜都冇。`);
   } else if (eff === 'cauldron') {
     if (pass) { gainFocus(h, 2); log(s, `🧪 ${tag}，+2 🎯`); reward(s, 'discover', 'spell'); }
     else { log(s, `🧪 ${tag}，鍋爆咗！`); moveTorchDown(s); }
@@ -647,8 +649,7 @@ export function castChoices(s) {
   return castables(h).map((c) => {
     const e = c.effect;
     let targets = null, reason = null;
-    if (h.focus < c.cost) reason = `專注唔夠（要 ${c.cost} 🎯）`;
-    if (reason) return { ...c, key: `${c.source}:${c.id}`, targets, ok: false, reason };
+    const short = h.focus < c.cost; // 原作：專注唔夠都可以施，賭擲骰嘅冇用骰俾返專注
     if (e.kind === 'dmg' || e.kind === 'rain') {
       targets = enemiesWithin(s, h, e.kind === 'rain' ? 3 : e.range);
       if (!targets.length) reason = '射程內冇敵人';
@@ -659,7 +660,7 @@ export function castChoices(s) {
     } else if (e.kind === 'peek') {
       if (!frontierCells(s).length || !s.deck.length) reason = '冇房可以揭';
     }
-    return { ...c, key: `${c.source}:${c.id}`, targets, ok: !reason, reason };
+    return { ...c, key: `${c.source}:${c.id}`, targets, ok: !reason, reason, short };
   });
 }
 
@@ -1124,6 +1125,11 @@ function moveBoss(s, steps) {
   bossVisit(s, visited);
 }
 
+// 原作 FAQ：Boss（或者板上嘅 goblin）喺巢穴入面攻擊，只會打中 Boss 板上嘅英雄
+function bossTargets(s, e, range) {
+  return e.mat ? s.heroes.filter((h) => h.mat) : heroesWithin(s, e, range);
+}
+
 function bossAction(s) {
   const b = boss(s);
   if (!b || ended(s)) return;
@@ -1133,7 +1139,7 @@ function bossAction(s) {
   if (a.goblin) addGoblin(s);
   if (a.heal) healBoss(s, a.heal);
   if (a.move) moveBoss(s, a.move);
-  if (a.range !== undefined && a.hp) heroesWithin(s, b, a.range).forEach((h) => damageHero(s, h, a.hp, a.focus || 0));
+  if (a.range !== undefined && a.hp) bossTargets(s, b, a.range).forEach((h) => damageHero(s, h, a.hp, a.focus || 0));
 }
 
 function bossTorch(s) {
@@ -1142,9 +1148,9 @@ function bossTorch(s) {
   const d = bossDef(s);
   const t = d.torch;
   log(s, `${d.icon} ${d.name}嘅火把效果：${d.torchText}`);
-  if (t.goblinBlast) s.enemies.filter((e) => e.kind === 'goblin').forEach((g) => heroesWithin(s, g, 2).forEach((h) => damageHero(s, h, 1)));
+  if (t.goblinBlast) s.enemies.filter((e) => e.kind === 'goblin').forEach((g) => bossTargets(s, g, 2).forEach((h) => damageHero(s, h, 1)));
   if (t.range !== undefined) {
-    for (const h of heroesWithin(s, b, t.range)) {
+    for (const h of bossTargets(s, b, t.range)) {
       if (t.hp) damageHero(s, h, t.hp);
       if (t.focus) {
         if (t.spellDiscard && h.focus < t.focus && h.loot.spell.length) { const id = h.loot.spell.pop(); s.spellDiscard.push(id); log(s, `${nm(h)}專注唔夠，棄咗 ${spellById(id).name}`); }

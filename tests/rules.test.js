@@ -594,6 +594,35 @@ test('棄裝備係免費行動', () => {
   eq(activeHero(g).loot.garb.length, 0); eq(g.lootDiscard[0], 'chain');
 });
 
+// ── 網上核對之後嘅修正 ──
+test('墓園：任意 7，成功火把 +1 兼撿 1 件戰利品', () => {
+  const g = game();
+  revealNorth(g, 'graveyard');
+  g.torch = 10;
+  search(g); g.roll.dice = [6, 1, 1]; g.roll.mod = 0; resolveRoll(g);
+  eq(g.torch, 9); eq(g.rewards[0].type, 'pickup'); eq(g.rewards[0].what, 'loot');
+});
+test('專注唔夠都可以施法（靠冇用骰攞返專注）', () => {
+  const g = game();
+  g.active = 1;
+  give(g, 'spell', 'fireball'); equipOffer(g, 0);
+  activeHero(g).focus = 4;
+  spawnGoblin(g, 3, 3);
+  const c = castChoices(g).find((x) => x.id === 'fireball');
+  ok(c.ok && c.short, '應該施得，但標住專注唔夠');
+});
+test('Boss 喺巢穴：行動只打中 Boss 板上嘅英雄', () => {
+  const g = game();
+  toLair(g, 'dragon'); // 火龍：4 格內 −2
+  g.enemies = g.enemies.filter((e) => e.kind === 'boss'); // 清走隨機 Boss 入口生嘅 goblin
+  const out = g.heroes[1]; // 晨鐘…霏娜喺入口，唔喺板上
+  const hpOut = out.hp;
+  const hpIn = activeHero(g).hp;
+  g.torch = 8; endTurn(g); // 落第 9 格 ⚔️
+  eq(out.hp, hpOut, '板外英雄唔受傷');
+  ok(g.heroes[0].hp < hpIn, '板上英雄受傷');
+});
+
 export default results;
 
 if (typeof window === 'undefined') {

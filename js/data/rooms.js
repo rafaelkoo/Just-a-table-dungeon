@@ -33,7 +33,7 @@ export const ROOMS = [
   { id: 'well', name: '古井', icon: '🪣', doors: 5, free: 'well' },
   // 搜索（英雄行動）
   { id: 'altar', name: '秘術祭壇', icon: '🕯️', doors: 3, search: search('int', 5, 'altar') },
-  { id: 'graveyard', name: '墓園', icon: '🪦', doors: 7, search: search('agi', 5, 'loot') },
+  { id: 'graveyard', name: '墓園', icon: '🪦', doors: 7, search: search('any', 7, 'graveyard') },
   { id: 'jewel', name: '寶石箱', icon: '💎', doors: 3, search: search('agi', 5, 'loot') },
   { id: 'locked', name: '鎖箱', icon: '🔒', doors: 5, search: search('str', 5, 'loot') },
   { id: 'tomb', name: '古王陵墓', icon: '⚱️', doors: 7, search: search('agi', 5, 'loot') },
@@ -60,5 +60,6 @@ export const FREE_INFO = {
 export const SEARCH_INFO = {
   altar: '成功再用 4 專注，火把 +2',
   loot: '成功攞 1 件戰利品或者法術',
+  graveyard: '成功火把 +1，再喺棄牌區撿 1 件戰利品',
   cauldron: '成功 +2 專注，抽 1 張法術；失敗火把 −1',
 };

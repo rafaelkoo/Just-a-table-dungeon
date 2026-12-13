@@ -120,6 +120,9 @@ export const moveEnemyTo = placeAt;
 
 // 火把觸發嘅敵人行動：goblin（1→4 號位）→ minion（出場次序）
 // fx = { damage(h, hp, focus), addGoblin(x, y), discardLoot(h), log(text) }；敵人行動嘅傷害唔受防禦影響
+// 板上嘅 goblin 打晒所有板上英雄（原作 FAQ）；喺地城就照距離計
+const inReach = (s, e, n) => (e.mat ? s.heroes.filter((h) => h.mat) : heroesWithin(s, e, n));
+
 export function enemyActions(s, fx) {
   const goblins = s.enemies.filter((e) => e.kind === 'goblin').sort((a, b) => a.slot - b.slot);
   const minions = s.enemies.filter((e) => e.kind === 'minion');
@@ -128,16 +131,16 @@ export function enemyActions(s, fx) {
     const g = goblinDef(e.card);
     const count = goblinCount(s);
     if (e.card === 'bomber') {
-      const hit = heroesWithin(s, e, 2);
+      const hit = inReach(s, e, 2);
       if (hit.some((h) => !h.unconscious)) { fx.log(`${g.icon} ${g.name}爆炸！`); hit.forEach((h) => fx.damage(h, 2)); }
       else moveToward(s, e, g.speed);
     } else if (e.card === 'spear') {
-      const hit = heroesWithin(s, e, 1);
+      const hit = inReach(s, e, 1);
       if (hit.some((h) => !h.unconscious)) { fx.log(`${g.icon} ${g.name}刺出長矛！`); hit.forEach((h) => fx.damage(h, count)); }
       else moveToward(s, e, g.speed);
     } else if (e.card === 'xbow') {
-      moveToward(s, e, g.speed);
-      const hit = heroesWithin(s, e, 2);
+      if (!(e.mat && s.heroes.some((h) => h.mat))) moveToward(s, e, g.speed);
+      const hit = inReach(s, e, 2);
       if (hit.length) { fx.log(`${g.icon} ${g.name}放冷箭！`); hit.forEach((h) => fx.damage(h, 1)); }
     } else if (e.card === 'knife') {
       let hit = roomHeroes(s, e);

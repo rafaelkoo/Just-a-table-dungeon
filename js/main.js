@@ -101,7 +101,7 @@ $('btn-attack').addEventListener('click', () => {
 $('btn-cast').addEventListener('click', () => {
   const list = castChoices(state);
   openPick('揀法術或者能力', list.map((c) => ({
-    label: `${c.icon} ${c.name}`, sub: `${STAT_NAMES[c.stat]} ${c.target}，${c.cost} 🎯 · ${c.ok ? c.text : c.reason}`, ok: c.ok,
+    label: `${c.icon} ${c.name}${c.short && c.ok ? '（⚠️ 專注唔夠，要靠擲骰攞返）' : ''}`, sub: `${STAT_NAMES[c.stat]} ${c.target}，${c.cost} 🎯 · ${c.ok ? c.text : c.reason}`, ok: c.ok,
     run: () => {
       if (c.targets && c.targets.length > 1 && c.effect.targets !== 2) {
         openPick(`${c.name}：揀目標`, c.targets.map((t) => ({ label: `${enemyDef(t).icon} ${enemyDef(t).name}${t.kind === 'minion' ? `（❤️${t.hp}）` : ''}`, run: () => startCast(state, c.key, t.id) })));
