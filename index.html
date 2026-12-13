@@ -35,6 +35,7 @@
       <div class="panel-head" id="roll-head"></div>
       <div class="dice" id="dice"></div>
       <div class="roll-result" id="roll-result"></div>
+      <div class="roll-opts" id="roll-opts"></div>
       <div class="roll-note" id="roll-note"></div>
       <button id="btn-resolve" class="btn btn-main">確定</button>
     </section>
@@ -45,18 +46,38 @@
     </section>
 
     <section class="panel" id="pick" hidden>
-      <div class="panel-head">攻擊邊個？</div>
+      <div class="panel-head" id="pick-head"></div>
       <div class="btn-col" id="pick-list"></div>
       <button id="btn-cancel-pick" class="btn">取消</button>
     </section>
 
+    <section class="panel" id="reward" hidden>
+      <div class="panel-head" id="reward-head"></div>
+      <div class="btn-col" id="reward-list"></div>
+    </section>
+
+    <section class="panel" id="equip" hidden>
+      <div class="panel-head" id="equip-head"></div>
+      <div class="btn-col" id="equip-list"></div>
+    </section>
+
+    <section class="panel" id="choice" hidden>
+      <div class="panel-head">👁️ 揀一樣：</div>
+      <div class="btn-row">
+        <button class="btn" id="btn-choice-move">再行一次</button>
+        <button class="btn" id="btn-choice-act">多一個行動</button>
+      </div>
+    </section>
+
     <section class="actions" id="actions">
       <button class="btn" id="btn-attack">⚔️ 攻擊</button>
+      <button class="btn" id="btn-cast">✨ 施法</button>
       <button class="btn" id="btn-room">🔍 搜索</button>
       <button class="btn" id="btn-rest">💤 休息</button>
-      <button class="btn wide" id="btn-free" hidden></button>
+      <div class="free-row wide" id="free-row"></div>
       <button class="btn wide" id="btn-lair" hidden>🏰 入巢穴</button>
-      <button class="btn btn-main wide" id="btn-end">完結回合 ▸</button>
+      <button class="btn" id="btn-gear">🎒 裝備</button>
+      <button class="btn btn-main span3" id="btn-end">完結回合 ▸</button>
     </section>
 
     <section class="log" id="log" aria-live="polite"></section>

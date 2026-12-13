@@ -6,7 +6,10 @@ import { cardById } from '../js/data/rooms.js';
 import { heroDef } from '../js/data/heroes.js';
 import { minionDef } from '../js/data/enemies.js';
 import { spawnGoblin, spawnMinion, enemyActions, moveToward } from '../js/enemies.js';
+import { attackOptions, diceFor, defenseOf, speedOf, castables } from '../js/hero.js';
 import {
+  takeReward, rewardOptions, equipOptions, equipOffer, attackChoices, castChoices, startCast, toggleRollOption,
+  rollOptions, useAbility, freeAbilities, discardGear, makeChoice,
   moveHero, confirmPlacing, endTurn, checkMove, startAttack, resolveRoll, nudgeDie, rollPreview, rest, search,
   disarm, canDisarm, useFree, chooseTarget, canEnterLair, enterLair, activeHero, damageHero, revealAt, raiseTorch,
 } from '../js/rules.js';
@@ -163,14 +166,14 @@ test('反擊：火把面唔扣血但火把跌一格', () => {
   resolveRoll(g);
   eq(activeHero(g).hp, 8); eq(g.torch, 11);
 });
-test('打低 minion：火把升 6 格、欠 2 件戰利品', () => {
+test('打低 minion：火把升 6 格、發現 2 件戰利品或者法術', () => {
   const g = game();
   g.torch = 15;
   spawnMinion(g, 3, 3);
   g.enemies[0].hp = 1;
   startAttack(g); g.roll.dice = [6, 6, 6]; g.roll.enemyDie = 2;
   resolveRoll(g);
-  eq(g.minionsKilled, 1); eq(g.torch, 9); eq(g.lootOwed, 2);
+  eq(g.minionsKilled, 1); eq(g.torch, 9); eq(g.rewards.length, 2); eq(g.phase, 'reward');
 });
 test('攻擊係英雄行動：做完唔可以再行', () => {
   const g = game();
@@ -189,6 +192,8 @@ test('陷阱每次行入都要閃避，拆咗就唔使', () => {
   ok(canDisarm(g), '應該拆得');
   disarm(g); g.roll.dice = [6, 6, 6]; resolveRoll(g);
   eq(g.grid[2][3].disarmed, true);
+  eq(g.phase, 'reward', '拆咗有獎勵');
+  takeReward(g, rewardOptions(g).length - 1);
   endTurn(g); endTurn(g);
   moveHero(g, 3, 3); moveHero(g, 3, 2);
   eq(g.phase, 'play', '拆咗唔使再擲');
@@ -200,11 +205,11 @@ test('休息：+3 生命、+5 專注', () => {
   rest(g);
   eq(h.hp, 5); eq(h.focus, 5);
 });
-test('搜索鎖箱：力量 5 成功欠 1 件戰利品', () => {
+test('搜索鎖箱：力量 5 成功可以喺棄牌區撿嘢', () => {
   const g = game();
   revealNorth(g, 'locked');
   search(g); g.roll.dice = [5, 3, 3]; resolveRoll(g);
-  eq(g.lootOwed, 1);
+  eq(g.rewards[0].type, 'pickup');
 });
 test('古井：生命回滿，火把跌一格', () => {
   const g = game();
@@ -273,7 +278,12 @@ test('隨機打 300 局都唔會壞', () => {
       if (g.phase === 'placing') { confirmPlacing(g); continue; }
       if (g.phase === 'rolling') { resolveRoll(g); continue; }
       if (g.phase === 'targeting') { g.phase = 'play'; g.targeting = null; continue; }
-      if (g.rng.int(3) === 0 && startAttack(g).ok) continue;
+      if (g.phase === 'reward') { takeReward(g, 0); continue; }
+      if (g.phase === 'equip') { equipOffer(g, 0); continue; }
+      if (g.phase === 'choice') { makeChoice(g, 'move'); continue; }
+      if (g.phase === 'attackPick') { if (!startAttack(g).ok) { g.phase = 'play'; g.pendingAttack = null; } continue; }
+      if (g.rng.int(4) === 0 && castChoices(g).some((c) => c.ok)) { const c = castChoices(g).find((x) => x.ok); startCast(g, c.key); continue; }
+      if (g.rng.int(3) === 0 && attackChoices(g).length && startAttack(g).ok) continue;
       const h = activeHero(g);
       const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][g.rng.int(4)];
       const r = moveHero(g, h.x + dx, h.y + dy);
@@ -287,6 +297,193 @@ test('隨機打 300 局都唔會壞', () => {
     ok(g.torch >= g.torchStart && g.torch <= 20, `seed ${seed} 火把出界`);
     ok(g.enemies.filter((e) => e.kind === 'goblin').length <= 4, `seed ${seed} goblin 太多`);
   }
+});
+
+// ── P2：戰利品、法術、裝備、能力 ──
+function give(g, deck, id) {
+  // 直接將一張卡交俾而家嘅英雄（測試用）
+  g.rewards.push({ type: 'discover', what: deck });
+  g.phase = 'reward';
+  if (deck === 'loot') g.lootDeck = [id, ...g.lootDeck.filter((x) => x !== id)];
+  else g.spellDeck = [id, ...g.spellDeck.filter((x) => x !== id)];
+  takeReward(g, 0);
+}
+
+test('發現：可以抽戰利品或者法術，抽完要決定裝唔裝', () => {
+  const g = game();
+  g.rewards.push({ type: 'discover', what: 'any' }); g.phase = 'reward';
+  const opts = rewardOptions(g);
+  ok(opts.some((o) => o.deck === 'loot') && opts.some((o) => o.deck === 'spell'), '兩樣都要揀得');
+  takeReward(g, 0);
+  eq(g.phase, 'equip');
+});
+test('撿起：只可以喺棄牌區揀；冇嘢就算數', () => {
+  const g = game();
+  g.rewards.push({ type: 'pickup', what: 'any' }); g.phase = 'reward';
+  eq(rewardOptions(g).length, 1);
+  g.lootDiscard.push('chain'); 
+  ok(rewardOptions(g).some((o) => o.kind === 'pick'), '棄牌區有嘢就撿得');
+});
+test('唔要嘅卡會放入棄牌區', () => {
+  const g = game();
+  give(g, 'loot', 'chain');
+  equipOffer(g, equipOptions(g).length - 1);
+  eq(g.lootDiscard[0], 'chain'); eq(g.phase, 'play');
+});
+test('精靈鏈甲：防禦 +1、速度 +1', () => {
+  const g = game();
+  const h = activeHero(g);
+  give(g, 'loot', 'chain'); equipOffer(g, 0);
+  eq(defenseOf(h), 6); eq(speedOf(h), 4); eq(h.movesLeft, 4);
+});
+test('身只可以著 1 件：要換走舊嗰件', () => {
+  const g = game();
+  const h = activeHero(g);
+  give(g, 'loot', 'chain'); equipOffer(g, 0);
+  give(g, 'loot', 'hawk-plate');
+  const opts = equipOptions(g);
+  ok(!opts.some((o) => o.kind === 'equip'), '唔應該仲有位');
+  equipOffer(g, opts.findIndex((o) => o.kind === 'replace'));
+  eq(h.loot.garb[0], 'hawk-plate'); ok(g.lootDiscard.includes('chain'), '舊嘅入棄牌區');
+});
+test('手部裝備會遮住起始物品', () => {
+  const g = game();
+  const h = activeHero(g); // 白盾：聖威、戰鎚
+  give(g, 'loot', 'sunhammer');
+  const opts = equipOptions(g);
+  eq(opts.filter((o) => o.kind === 'equip').length, 2);
+  equipOffer(g, opts.findIndex((o) => o.covers === 1)); // 遮住戰鎚
+  const names = attackOptions(h).map((a) => a.name);
+  ok(names.includes('烈日鎚') && !names.includes('戰鎚'), names.join());
+});
+test('雕像：多擲 1 粒骰，上限 3', () => {
+  const g = game();
+  const h = g.heroes[1]; // 霏娜 力量 1
+  g.active = 1;
+  give(g, 'loot', 'fig-str'); equipOffer(g, 0);
+  eq(diceFor(h, 'str'), 2);
+  const w = g.heroes[0]; g.active = 0;
+  give(g, 'loot', 'fig-str'); equipOffer(g, 0);
+  eq(diceFor(w, 'str'), 3, '白盾本身 3 粒，唔可以過 3');
+});
+test('套裝：蠻牛 2 件，近戰 +1', () => {
+  const g = game();
+  const h = activeHero(g);
+  give(g, 'loot', 'ox-hide'); equipOffer(g, 0);
+  give(g, 'loot', 'ox-axe'); equipOffer(g, 0);
+  const axe = attackOptions(h).find((a) => a.name === '蠻牛巨斧');
+  eq(axe.mod, 3, '巨斧 +2，套裝 +1');
+});
+test('遠程：直線望到先打得，唔可以打同房', () => {
+  const g = newGame(1, { heroIds: ['gale', 'feina'] });
+  revealNorth(g, 'library');
+  activeHero(g).y = 3; // 返入口
+  spawnGoblin(g, 3, 2);
+  const c = attackChoices(g).filter((x) => x.opt.type === 'ranged');
+  eq(c.length, 1, '長弓打到北面嗰隻');
+  spawnGoblin(g, 3, 3);
+  ok(!attackChoices(g).some((x) => x.opt.type === 'ranged' && x.targetIds[0] === g.enemies[1].id), '同房唔可以遠程');
+});
+test('法術：成功先俾專注，無視防禦', () => {
+  const g = game();
+  g.active = 1; // 霏娜
+  give(g, 'spell', 'fireball'); equipOffer(g, 0);
+  spawnMinion(g, 3, 3);
+  const m = g.enemies[0];
+  const before = m.hp;
+  startCast(g, 'spell:fireball');
+  g.roll.dice = [6, 1, 0 + 1]; g.roll.enemyDie = 'torch';
+  g.torch = 10;
+  resolveRoll(g);
+  eq(m.hp, before - 4); eq(activeHero(g).focus, 8 - 6 + 0);
+});
+test('法術失敗唔使俾專注；暗影爪失敗火把 −1', () => {
+  const g = game();
+  g.active = 1;
+  give(g, 'spell', 'claw'); equipOffer(g, 0);
+  spawnGoblin(g, 3, 3);
+  g.torch = 10;
+  startCast(g, 'spell:claw');
+  g.roll.dice = [1, 1, 1];
+  resolveRoll(g);
+  eq(activeHero(g).focus, 8); eq(g.torch, 11);
+});
+test('英雄能力：霏娜星矢 4 格內 1 傷害', () => {
+  const g = game();
+  g.active = 1;
+  spawnMinion(g, 3, 3);
+  const m = g.enemies[0];
+  const before = m.hp;
+  ok(castChoices(g).some((c) => c.id === 'starbolt' && c.ok), '星矢應該用得');
+  startCast(g, 'ability:starbolt');
+  g.roll.dice = [5, 1, 1]; g.roll.enemyDie = 'torch'; g.torch = 10;
+  resolveRoll(g);
+  eq(m.hp, before - 1); eq(activeHero(g).focus, 6);
+});
+test('巨人之力：成功後揀武器攻擊 +3（唔再用英雄行動）', () => {
+  const g = game();
+  give(g, 'spell', 'giant'); equipOffer(g, 0);
+  spawnGoblin(g, 3, 3);
+  startCast(g, 'spell:giant');
+  g.roll.dice = [3, 3, 3]; resolveRoll(g);
+  eq(g.phase, 'attackPick');
+  startAttack(g);
+  eq(g.phase, 'rolling'); eq(g.roll.mod, 3);
+});
+test('戰怒：用 3 專注 +2', () => {
+  const g = newGame(1, { heroIds: ['rockfang', 'feina'] });
+  spawnGoblin(g, 3, 3);
+  startAttack(g);
+  const mod = g.roll.mod;
+  ok(rollOptions(g).some((o) => o.key === 'rage'), '應該有戰怒');
+  toggleRollOption(g, 'rage');
+  eq(g.roll.mod, mod + 2); eq(activeHero(g).focus, 1);
+  toggleRollOption(g, 'rage');
+  eq(activeHero(g).focus, 4, '取消會退返');
+});
+test('衝刺：1 專注速度 +1，每回合一次', () => {
+  const g = newGame(1, { heroIds: ['rockfang', 'feina'] });
+  useAbility(g, 'sprint');
+  eq(activeHero(g).movesLeft, 4);
+  eq(useAbility(g, 'sprint').ok, false);
+});
+test('潛行：行入有敵人嘅房唔使停', () => {
+  const g = newGame(1, { heroIds: ['gale', 'feina'] });
+  revealNorth(g, 'library');
+  spawnGoblin(g, 3, 3);
+  useAbility(g, 'stealth');
+  moveHero(g, 3, 3);
+  ok(activeHero(g).movesLeft > 0, '唔應該停');
+});
+test('開鎖：即刻拆陷阱兼有獎勵', () => {
+  const g = newGame(1, { heroIds: ['nightblade', 'feina'] });
+  revealNorth(g, 'vortex'); resolveRoll(g);
+  useAbility(g, 'lockpick');
+  eq(g.grid[2][3].disarmed, true); eq(g.rewards.length, 1);
+});
+test('盾擊：5 專注即殺同房 goblin', () => {
+  const g = newGame(1, { heroIds: ['ironbeard', 'feina'] });
+  spawnGoblin(g, 3, 3);
+  useAbility(g, 'bash');
+  eq(g.enemies.length, 0);
+});
+test('地城窺視：揭一間房，再揀再行或者多一個行動', () => {
+  const g = game();
+  give(g, 'spell', 'peek'); equipOffer(g, 0);
+  startCast(g, 'spell:peek');
+  g.roll.dice = [5, 3, 3]; resolveRoll(g);
+  eq(g.phase, 'targeting');
+  const deckBefore = g.deck.length;
+  chooseTarget(g, 3, 2);
+  eq(g.deck.length, deckBefore - 1); eq(g.phase, 'choice');
+  makeChoice(g, 'act');
+  eq(activeHero(g).acted, false);
+});
+test('棄裝備係免費行動', () => {
+  const g = game();
+  give(g, 'loot', 'chain'); equipOffer(g, 0);
+  discardGear(g, 'garb', 0);
+  eq(activeHero(g).loot.garb.length, 0); eq(g.lootDiscard[0], 'chain');
 });
 
 export default results;

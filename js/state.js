@@ -4,6 +4,9 @@ import { emptyGrid, CENTER } from './map.js';
 import { ENTRANCE, LAIR_DOOR, MINION_ENCOUNTERS, ROOMS, DECK_A_SIZE } from './data/rooms.js';
 import { HEROES, heroDef } from './data/heroes.js';
 import { GOBLINS, MINIONS } from './data/enemies.js';
+import { LOOT } from './data/loot.js';
+import { SPELLS } from './data/spells.js';
+import { speedOf } from './hero.js';
 import { TORCH_START } from './data/torch.js';
 
 // 原作牌堆：A（普通房）→ B（每個英雄 1 張 minion 遭遇 + 3 張普通房，洗勻）→ C（3 張普通房 + 巢穴門，洗勻）
@@ -24,6 +27,8 @@ export function makeHero(id, i) {
     movesLeft: 0, acted: false, unconscious: false,
     blocked: false, // 今個回合行入咗有敵人嘅房（唔可以傳送走）
     usedFree: [], // 今個回合用過嘅房間免費功能（每間每回合一次）
+    loot: { hand: [], garb: [], trinket: [], spell: [] }, // hand: [{ id, covers }]
+    stealth: false, sprint: 0, nextBonus: 0, usedAbility: [],
   };
 }
 
@@ -38,7 +43,7 @@ export function newGame(seed, opts = {}) {
     seed,
     rng,
     act: 1,
-    phase: 'play', // play | placing | rolling | targeting | act1done | lost
+    phase: 'play', // play | placing | rolling | targeting | reward | equip | choice | attackPick | act1done | lost
     turn: 1,
     active: 0,
     heroes: ids.map(makeHero),
@@ -53,8 +58,14 @@ export function newGame(seed, opts = {}) {
     nextId: 1,
     minionsKilled: 0,
     lairDoor: null, // {x,y}
-    lootOwed: 0, // P2 先有戰利品／法術：暫時記低應得幾多張
-    spellOwed: 0,
+    lootDeck: rng.shuffle(LOOT.map((l) => l.id)),
+    spellDeck: rng.shuffle(SPELLS.map((x) => x.id)),
+    lootDiscard: [], // 原作嘅「棄牌區」：公開，可以撿返
+    spellDiscard: [],
+    rewards: [], // 等緊領嘅獎勵：{ type: 'discover'|'pickup', what: 'any'|'loot'|'spell', alt? }
+    offer: null, // 抽咗出嚟、等緊決定裝唔裝嘅卡：{ deck, id }
+    choice: null, // 法術之後揀「再行」定「多一個行動」
+    pendingAttack: null, // 法術／能力帶出嘅武器攻擊：{ type, bonus }
     placing: null,
     roll: null,
     targeting: null,
@@ -69,7 +80,11 @@ export function newGame(seed, opts = {}) {
 // 由 rules.js 用；放喺度係為咗開局都用得
 export function startTurn(s) {
   const h = s.heroes[s.active];
-  h.movesLeft = heroDef(h.id).speed;
+  h.sprint = 0;
+  h.stealth = false;
+  h.nextBonus = 0;
+  h.usedAbility = [];
+  h.movesLeft = speedOf(h);
   h.acted = false;
   h.blocked = false;
   h.usedFree = [];
