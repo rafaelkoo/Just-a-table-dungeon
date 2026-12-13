@@ -22,5 +22,6 @@ export const MINIONS = [
 
 export const goblinDef = (id) => GOBLINS.find((g) => g.id === id);
 export const minionDef = (id) => MINIONS.find((m) => m.id === id);
-export const enemyDef = (e) => (e.kind === 'goblin' ? goblinDef(e.card) : minionDef(e.card));
+import { bossById } from './bosses.js';
+export const enemyDef = (e) => (e.kind === 'goblin' ? goblinDef(e.card) : e.kind === 'boss' ? bossById(e.card) : minionDef(e.card));
 export const MAX_GOBLINS = 4;

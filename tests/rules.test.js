@@ -6,10 +6,11 @@ import { cardById } from '../js/data/rooms.js';
 import { heroDef } from '../js/data/heroes.js';
 import { minionDef } from '../js/data/enemies.js';
 import { spawnGoblin, spawnMinion, enemyActions, moveToward } from '../js/enemies.js';
+import { bossById } from '../js/data/bosses.js';
 import { attackOptions, diceFor, defenseOf, speedOf, castables } from '../js/hero.js';
 import {
   takeReward, rewardOptions, equipOptions, equipOffer, attackChoices, castChoices, startCast, toggleRollOption,
-  rollOptions, useAbility, freeAbilities, discardGear, makeChoice,
+  rollOptions, useAbility, freeAbilities, discardGear, makeChoice, matMoveOptions, moveOnMat,
   moveHero, confirmPlacing, endTurn, checkMove, startAttack, resolveRoll, nudgeDie, rollPreview, rest, search,
   disarm, canDisarm, useFree, chooseTarget, canEnterLair, enterLair, activeHero, damageHero, revealAt, raiseTorch,
 } from '../js/rules.js';
@@ -259,14 +260,121 @@ test('昏迷：生命 0 就昏迷，下回合自動休息', () => {
 });
 
 // ── 巢穴門 ──
+// 去到巢穴門、殺晒 minion，入巢穴，Boss 固定做 bossId
+function toLair(g, bossId = 'dragon') {
+  revealNorth(g, 'lair-door');
+  g.minionsKilled = g.heroes.length;
+  activeHero(g).movesLeft = 1;
+  enterLair(g);
+  const b = g.enemies.find((e) => e.kind === 'boss');
+  b.card = bossId;
+  // 重新放好入口格（唔同 Boss 入口位唔同）
+  const h = activeHero(g);
+  h.space = bossById(bossId).spaces.findIndex((sp) => sp.entrance);
+  if (g.phase === 'reward') g.phase = 'play';
+  return b;
+}
+
 test('巢穴門：殺晒 minion 先入得', () => {
   const g = game();
   revealNorth(g, 'lair-door');
   eq(canEnterLair(g), false, '未殺 minion');
   g.minionsKilled = 2; activeHero(g).movesLeft = 1;
   ok(canEnterLair(g), '應該入得');
+});
+
+// ── P3：巢穴同 Boss ──
+test('入巢穴：開始 Act 2，Boss 喺板上，血量標記每人一個 8', () => {
+  const g = game();
+  g.minionRooms = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+  const b = toLair(g);
+  eq(g.act, 2); ok(b.mat, 'Boss 喺板上'); eq(g.bossMarkers.join(), '8,8');
+  eq(g.torch, 7); eq(g.altarMarkers.length, 3, '入口 + 2 間 minion 房');
+  ok(activeHero(g).mat, '英雄喺板上');
+});
+test('Act 2 火把用另一條：第 8 格係空格', () => {
+  const g = game();
+  toLair(g);
+  const before = g.enemies.filter((e) => e.kind === 'goblin').length; // 地精王入口格會生 goblin
+  endTurn(g);
+  eq(g.torch, 8); eq(g.enemies.filter((e) => e.kind === 'goblin').length, before);
+});
+test('祭壇擋住血量標記，遮咗先打得落', () => {
+  const g = game();
+  toLair(g, 'dragon'); // 祭壇喺第 3 格
+  const h = activeHero(g);
+  h.acted = false;
+  startAttack(g); g.roll.dice = [6, 6, 6]; g.roll.mod = 20; g.roll.enemyDie = 'torch'; g.torch = 10;
+  resolveRoll(g);
+  eq(g.bossMarkers.join(), '4,4', '最多打到 4');
+  g.coveredAltars.push(3);
+  g.phase = 'play'; h.acted = false;
+  startAttack(g); g.roll.dice = [6, 6, 6]; g.roll.mod = 20; g.roll.enemyDie = 'torch'; g.torch = 10;
+  resolveRoll(g);
+  eq(g.phase, 'won');
+});
+test('Boss 行入有祭壇標記嘅房：遮住血條上最高嘅祭壇', () => {
+  const g = game();
+  const b = toLair(g, 'hydra'); // 祭壇 2、4、6
+  g.altarMarkers = [{ x: 3, y: 3 }];
+  // 英雄全部離開板，Boss 會行出嚟追
+  g.heroes.forEach((h) => { h.mat = false; h.x = 3; h.y = 3; });
+  moveToward(g, b, 2);
+  // 手動觸發（moveBoss 係內部函數）：用敵人行動
+  b.mat = true; b.x = g.lairDoor.x; b.y = g.lairDoor.y;
+  g.torch = 8; endTurn(g); // 落第 9 格 = ⚔️
+  ok(g.coveredAltars.includes(6), `應該遮住第 6 格：${g.coveredAltars}`);
+});
+test('挑釁：2 專注，Boss 向你行', () => {
+  const g = game();
+  const b = toLair(g, 'dragon');
+  const h = activeHero(g);
+  h.mat = false; h.x = 3; h.y = 3;
+  useAbility(g, 'taunt');
+  ok(!b.mat, 'Boss 應該離開咗板'); eq(g.bossChase, h.id);
+});
+test('Boss 法術反擊：施法者扣專注', () => {
+  const g = game();
+  toLair(g, 'dragon');
+  g.active = 1;
+  const h = activeHero(g);
+  h.mat = true; h.space = 0; h.acted = false;
+  startCast(g, 'ability:starbolt');
+  g.roll.dice = [5, 1, 1]; g.roll.enemyDie = 5;
+  resolveRoll(g);
+  eq(h.focus, 8 - 2 - 2, '星矢 2 + 反擊 2');
+});
+test('Boss 板格效果：火龍入口 −2 生命', () => {
+  const g = game();
+  revealNorth(g, 'lair-door');
+  g.minionsKilled = 2; activeHero(g).movesLeft = 1;
+  g.rng = { ...g.rng, int: () => 0 }; // 第一個 Boss = 火龍
   enterLair(g);
-  eq(g.phase, 'act1done');
+  eq(activeHero(g).hp, 6);
+});
+test('喺 Boss 板移動：一格一個英雄', () => {
+  const g = game();
+  toLair(g, 'dragon');
+  const h = activeHero(g);
+  h.movesLeft = 2;
+  const opts = matMoveOptions(g);
+  ok(opts.length >= 1, '應該有得行');
+  moveOnMat(g, opts[0]);
+  eq(h.space, opts[0]);
+});
+test('Boss 回血：最低嗰個標記向上移', () => {
+  const g = game();
+  toLair(g, 'hydra');
+  g.bossMarkers = [3, 7];
+  g.torch = 10; activeHero(g).acted = false;
+  spawnGoblin(g, 0, 0, false);
+  // 九頭蛇火把效果 = 回 2 血：用敵人骰火把面觸發
+  const gob = g.enemies.find((e) => e.kind === 'goblin');
+  gob.x = activeHero(g).x; gob.y = activeHero(g).y; gob.mat = true;
+  startAttack(g, attackChoices(g).find((c) => c.targetIds[0] === gob.id)?.key);
+  g.roll.dice = [1, 1, 1]; g.roll.enemyDie = 'torch';
+  resolveRoll(g);
+  eq(g.bossMarkers.join(), '5,7');
 });
 
 // ── 隨機 ──
@@ -274,7 +382,7 @@ test('隨機打 300 局都唔會壞', () => {
   for (let seed = 1; seed <= 300; seed++) {
     const g = newGame(seed);
     let guard = 0;
-    while (!['lost', 'act1done'].includes(g.phase) && guard++ < 1500) {
+    while (!['lost', 'won'].includes(g.phase) && guard++ < 1500) {
       if (g.phase === 'placing') { confirmPlacing(g); continue; }
       if (g.phase === 'rolling') { resolveRoll(g); continue; }
       if (g.phase === 'targeting') { g.phase = 'play'; g.targeting = null; continue; }

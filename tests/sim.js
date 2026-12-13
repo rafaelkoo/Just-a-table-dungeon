@@ -95,8 +95,38 @@ function step(g) {
 if (process.argv[2] === 'log') {
   const g = newGame(Number(process.argv[3]) || 1);
   let k = 0;
-  while (!['lost', 'act1done'].includes(g.phase) && k++ < 5000) step(g);
+  while (!['lost', 'won'].includes(g.phase) && k++ < 5000) step(g);
   console.log(g.log.map((l) => `${l.turn} ${l.text}`).join('\n'));
+  process.exit(0);
+}
+
+// node tests/sim.js act2 [局數]：由巢穴門直接開始，測 Boss 戰
+function act2Game(seed) {
+  const g = newGame(seed);
+  g.deck = ['lair-door', ...g.deck.filter((id) => id !== 'lair-door')];
+  moveHero(g, 3, 2); confirmPlacing(g);
+  while (g.phase === 'rolling') resolveRoll(g);
+  g.minionsKilled = g.heroes.length;
+  g.heroes.forEach((h) => { h.x = 3; h.y = 2; });
+  activeHero(g).movesLeft = 1;
+  g.phase = 'play';
+  return g;
+}
+if (process.argv[2]==="act2log"){const g=act2Game(Number(process.argv[3]));let k=0;while(!["lost","won"].includes(g.phase)&&k++<5000)step(g);console.log(g.log.map(l=>l.turn+" "+l.text).join("\n"));process.exit(0);}
+if (process.argv[2] === "act2") {
+  const N2 = Number(process.argv[3]) || 300;
+  const res = { won: 0, reasons: {}, stuck: 0, rounds: [], bosses: {} };
+  for (let seed = 1; seed <= N2; seed++) {
+    const g = act2Game(seed);
+    let k = 0;
+    while (!['lost', 'won'].includes(g.phase) && k++ < 5000) step(g);
+    const b = g.enemies.find((e) => e.kind === 'boss');
+    if (b) res.bosses[b.card] = (res.bosses[b.card] || 0) + (g.phase === 'won' ? 1 : 0);
+    if (g.phase === 'won') { res.won++; res.rounds.push(g.turn); }
+    else if (g.phase === 'lost') res.reasons[g.lostReason] = (res.reasons[g.lostReason] || 0) + 1;
+    else res.stuck++;
+  }
+  console.log(`Act 2 ${N2} 局：贏 ${((res.won / N2) * 100).toFixed(1)}%，卡死 ${res.stuck}`, res.reasons, '每個 Boss 贏咗：', res.bosses);
   process.exit(0);
 }
 
@@ -105,8 +135,8 @@ const out = { done: 0, reasons: {}, rounds: [], minions: 0, stuck: 0 };
 for (let seed = 1; seed <= N; seed++) {
   const g = newGame(seed);
   let guard = 0;
-  while (!['lost', 'act1done'].includes(g.phase) && guard++ < 5000) step(g);
-  if (g.phase === 'act1done') { out.done++; out.rounds.push(g.turn); }
+  while (!['lost', 'won'].includes(g.phase) && guard++ < 5000) step(g);
+  if (g.phase === 'won') { out.done++; out.rounds.push(g.turn); }
   else if (g.phase === 'lost') out.reasons[g.lostReason] = (out.reasons[g.lostReason] || 0) + 1;
   else out.stuck++;
   out.minions += g.minionsKilled;

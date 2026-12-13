@@ -23,7 +23,7 @@ export function makeHero(id, i) {
   return {
     id: d.id, seat: i,
     hp: d.maxHp, focus: d.maxFocus,
-    x: CENTER, y: CENTER,
+    x: CENTER, y: CENTER, mat: false, space: null, // mat：喺 Boss 板；space：板上第幾格
     movesLeft: 0, acted: false, unconscious: false,
     blocked: false, // 今個回合行入咗有敵人嘅房（唔可以傳送走）
     usedFree: [], // 今個回合用過嘅房間免費功能（每間每回合一次）
@@ -43,7 +43,7 @@ export function newGame(seed, opts = {}) {
     seed,
     rng,
     act: 1,
-    phase: 'play', // play | placing | rolling | targeting | reward | equip | choice | attackPick | act1done | lost
+    phase: 'play', // play | placing | rolling | targeting | reward | equip | choice | attackPick | won | lost
     turn: 1,
     active: 0,
     heroes: ids.map(makeHero),
@@ -57,6 +57,12 @@ export function newGame(seed, opts = {}) {
     enemies: [], // { id, kind, card, x, y, hp, slot }
     nextId: 1,
     minionsKilled: 0,
+    minionRooms: [], // minion 遭遇卡嘅位置（Act 2 放祭壇標記）
+    lairOpen: false,
+    bossMarkers: [], // 每個英雄一個血量標記，由 8 開始
+    coveredAltars: [], // 血條上已經放咗祭壇標記嘅祭壇格
+    altarMarkers: [], // 地城入面仲未被 Boss 拎走嘅祭壇標記 {x,y}
+    bossChase: null, // 挑釁：Boss 只追呢個英雄
     lairDoor: null, // {x,y}
     lootDeck: rng.shuffle(LOOT.map((l) => l.id)),
     spellDeck: rng.shuffle(SPELLS.map((x) => x.id)),

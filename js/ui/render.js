@@ -5,13 +5,14 @@ import { heroDef, STAT_NAMES } from '../data/heroes.js';
 import { enemyDef } from '../data/enemies.js';
 import { lootById, SETS } from '../data/loot.js';
 import { spellById } from '../data/spells.js';
-import { ACT1 } from '../data/torch.js';
+import { ACT1, ACT2 } from '../data/torch.js';
+import { spaceText, BOSS_HP_START } from '../data/bosses.js';
 import { enemiesAt, goblinCount } from '../enemies.js';
 import { speedOf, defenseOf, diceFor, setBonus, startingItems } from '../hero.js';
 import {
   activeHero, reachableCells, placingDoors, rollPreview, canNudge, canAttack, castChoices, canSearch, canDisarm,
   canRest, freeAction, freeAbilities, canEnterLair, targetCells, torchLeft, rollOptions, rewardOptions, offerCard,
-  offerSlot, equipOptions, attackChoices,
+  offerSlot, equipOptions, attackChoices, boss, bossDef, matMoveOptions, canLeaveMat,
 } from '../rules.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +42,7 @@ export function render(s, ui = {}) {
   const show = (id, on) => { $(id).hidden = !on; };
 
   // 火把
-  $('torch-bar').innerHTML = ACT1.map((t, i) => {
+  $('torch-bar').innerHTML = (s.act === 2 ? ACT2 : ACT1).map((t, i) => {
     const cls = ['t', i < s.torch ? 'gone' : '', i === s.torch ? 'now' : '', t ? `fx-${t}` : ''].join(' ');
     return `<i class="${cls}">${TORCH_ICON[t] || ''}</i>`;
   }).join('');
@@ -65,7 +66,7 @@ export function render(s, ui = {}) {
   // 敵人一覽
   const foes = s.enemies.map((e) => {
     const d = enemyDef(e);
-    const extra = e.kind === 'goblin' ? `${e.slot}號 防${d.def}` : `❤️${e.hp}/${d.hp} 防${d.def}`;
+    const extra = e.kind === 'goblin' ? `${e.slot}號 防${d.def}` : e.kind === 'boss' ? `❤️${s.bossMarkers.join('/')} 防${d.def}` : `❤️${e.hp}/${d.hp} 防${d.def}`;
     return `<span class="foe">${d.icon}${d.name} <small>${extra}</small></span>`;
   });
   $('foes').innerHTML = `<span class="foe-count">👺 ${goblinCount(s)}/4 · 守衛 ${s.minionsKilled}/${s.heroes.length} · 🃏${s.deck.length}</span>${foes.join('')}`;
@@ -91,10 +92,11 @@ export function render(s, ui = {}) {
         if (showCard.trap && !cell?.disarmed) cls.push('trap');
         label = showCard.name;
         inner += `<span class="walls"></span>${doorsHtml(doors)}<span class="icon">${showCard.icon}</span>`;
-        const hs = s.heroes.filter((h) => h.x === x && h.y === y);
+        const hs = s.heroes.filter((h) => !h.mat && h.x === x && h.y === y);
         if (hs.length) inner += `<span class="heroes-here">${hs.map((h) => `<span class="${h === act ? 'me' : ''} ${h.unconscious ? 'ko' : ''}">${heroDef(h.id).icon}</span>`).join('')}</span>`;
         const es = enemiesAt(s, x, y);
         if (es.length) inner += `<span class="foes-here">${es.map((e) => enemyDef(e).icon).join('')}</span>`;
+        if (s.act === 2 && s.altarMarkers.some((a) => a.x === x && a.y === y)) inner += '<span class="altar-mark">🕯️</span>';
       }
       if (reach.has(k)) cls.push('reach', reach.get(k) === 'reveal' ? 'empty' : '');
       if (targets.has(k)) cls.push('target');
@@ -102,6 +104,33 @@ export function render(s, ui = {}) {
     }
   }
   $('board').innerHTML = html;
+
+  // Boss 板
+  show('mat', !!s.lairOpen);
+  if (s.lairOpen && bossDef(s)) {
+    const bd = bossDef(s);
+    const b = boss(s);
+    const where = b.mat ? '喺 Boss 板' : '喺地城入面遊蕩';
+    $('mat-head').innerHTML = `${bd.icon} <b>${bd.name}</b> · 防 ${bd.def} · 速度 ${bd.speed} · ${where}<small>行動：${bd.actionText}｜🔥：${bd.torchText}｜反擊：近 ${bd.counter.melee.mod !== undefined ? '+' + bd.counter.melee.mod : ''} 遠 +${bd.counter.ranged.mod} 法 ${bd.counter.spell.mod !== undefined ? '+' + bd.counter.spell.mod : `−${bd.counter.spell.focus}🎯`}</small>`;
+    $('mat-track').innerHTML = s.bossMarkers.map((v, i) => {
+      let row = `<div class="row"><span>❤️${i + 1}</span>`;
+      for (let n = 0; n <= BOSS_HP_START; n++) {
+        const altar = bd.altars.includes(n);
+        const cls = [altar ? 'altar' : '', altar && s.coveredAltars.includes(n) ? 'covered' : '', n === v ? 'here' : ''].join(' ');
+        row += `<i class="${cls}">${n === v ? v : altar ? '🕯' : n}</i>`;
+      }
+      return row + '</div>';
+    }).join('');
+    const can = new Set(matMoveOptions(s));
+    $('mat-spaces').innerHTML = bd.spaces.map((sp, i) => {
+      const who = s.heroes.filter((h) => h.mat && h.space === i).map((h) => heroDef(h.id).icon).join('');
+      return `<button class="space ${sp.entrance ? 'entrance' : ''} ${can.has(i) ? 'can' : ''}" data-space="${i}" ${can.has(i) ? '' : 'disabled'}><span class="who">${who}</span>${spaceText(sp)}</button>`;
+    }).join('');
+    const onMat = s.enemies.filter((e) => e.mat).map((e) => enemyDef(e).icon).join(' ');
+    $('mat-foot').textContent = `板上敵人：${onMat || '冇'} · 地城仲有 ${s.altarMarkers.length} 個祭壇標記（🕯️）· 血條橙色格係祭壇，綠色已遮住`;
+    $('btn-leave-mat').hidden = !act.mat;
+    $('btn-leave-mat').disabled = !canLeaveMat(s);
+  }
 
   // 擺卡
   show('placing', !!p);
@@ -177,7 +206,7 @@ export function render(s, ui = {}) {
 
   // 主要掣
   const busy = s.phase !== 'play' || !!ui.pick;
-  show('actions', !busy && !['lost', 'act1done'].includes(s.phase));
+  show('actions', !busy && !['lost', 'won'].includes(s.phase));
   $('btn-attack').disabled = !canAttack(s);
   $('btn-cast').disabled = !castChoices(s).length;
   const disarmable = canDisarm(s);
@@ -189,7 +218,8 @@ export function render(s, ui = {}) {
   if (fa) free.push(`<button class="btn" data-free="room" ${fa.ok ? '' : 'disabled'} title="${fa.ok ? fa.hint : fa.reason}">✨ ${fa.label}</button>`);
   for (const a of freeAbilities(s)) free.push(`<button class="btn" data-free="${a.id}" ${a.ok ? '' : 'disabled'} title="${a.ok ? a.text : a.reason}">${a.icon} ${a.name}</button>`);
   $('free-row').innerHTML = free.join('');
-  $('btn-lair').hidden = !s.lairDoor || s.minionsKilled < s.heroes.length;
+  $('btn-lair').hidden = !s.lairDoor || s.minionsKilled < s.heroes.length || act.mat;
+  $('btn-lair').textContent = s.lairOpen ? '🏰 上 Boss 板' : '🏰 入巢穴（開始 Act 2）';
   $('btn-lair').disabled = !canEnterLair(s);
   $('btn-end').disabled = s.phase !== 'play';
   $('btn-end').textContent = `完結 ${heroDef(act.id).name} 嘅回合 ▸`;
@@ -199,9 +229,9 @@ export function render(s, ui = {}) {
   $('owed').textContent = `🎒 ${s.lootDeck.length} 📜 ${s.spellDeck.length} · 棄牌區 ${s.lootDiscard.length + s.spellDiscard.length}`;
 
   const ov = $('overlay');
-  ov.hidden = !(s.phase === 'lost' || s.phase === 'act1done');
+  ov.hidden = !(s.phase === 'lost' || s.phase === 'won');
   if (s.phase === 'lost') { $('overlay-title').textContent = '冒險失敗'; $('overlay-text').textContent = s.lostReason; }
-  if (s.phase === 'act1done') { $('overlay-title').textContent = 'Act 1 完成！'; $('overlay-text').textContent = `第 ${s.turn} 輪入到巢穴，火把仲剩 ${torchLeft(s)} 格。Boss 戰喺 P3 先有。`; }
+  if (s.phase === 'won') { $('overlay-title').textContent = '🏆 勝利！'; $('overlay-text').textContent = `你哋喺第 ${s.turn} 輪打低咗 ${bossDef(s).name}，火把仲剩 ${torchLeft(s)} 格。`; }
 }
 
 let toastTimer;

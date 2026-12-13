@@ -8,7 +8,7 @@ import { enemyDef } from './data/enemies.js';
 import {
   moveHero, rotatePlacing, confirmPlacing, endTurn, startAttack, attackChoices, resolveRoll, nudgeDie, rest, search,
   disarm, canDisarm, useFree, chooseTarget, cancelTargeting, enterLair, activeHero, castChoices, startCast,
-  toggleRollOption, takeReward, equipOffer, makeChoice, useAbility, discardGear, cancelAttackPick,
+  toggleRollOption, takeReward, equipOffer, makeChoice, useAbility, discardGear, cancelAttackPick, moveOnMat, leaveMat,
 } from './rules.js';
 import { render, toast } from './ui/render.js';
 import { save, load, clearSave } from './storage.js';
@@ -21,7 +21,7 @@ const ui = { pick: null };
 
 const update = () => {
   render(state, ui);
-  if (state.phase === 'lost' || state.phase === 'act1done') clearSave();
+  if (state.phase === 'lost' || state.phase === 'won') clearSave();
   else save(state);
 };
 const $ = (id) => document.getElementById(id);
@@ -64,6 +64,13 @@ $('btn-room').addEventListener('click', act((s) => (canDisarm(s) ? disarm(s) : s
 $('btn-lair').addEventListener('click', act(enterLair));
 $('btn-end').addEventListener('click', act(endTurn));
 $('btn-cancel-target').addEventListener('click', act(cancelTargeting));
+$('mat-spaces').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-space]');
+  if (!b || state.phase !== 'play') return;
+  run(() => moveOnMat(state, Number(b.dataset.space)));
+  update();
+});
+$('btn-leave-mat').addEventListener('click', act(leaveMat));
 $('btn-choice-move').addEventListener('click', act((s) => makeChoice(s, 'move')));
 $('btn-choice-act').addEventListener('click', act((s) => makeChoice(s, 'act')));
 
@@ -140,7 +147,7 @@ $('btn-cancel-pick').addEventListener('click', () => {
 });
 
 const restart = (ask) => {
-  if (ask && state.phase !== 'lost' && state.phase !== 'act1done' && state.turn > 1 && !confirm('放棄呢局，開新一局？')) return;
+  if (ask && state.phase !== 'lost' && state.phase !== 'won' && state.turn > 1 && !confirm('放棄呢局，開新一局？')) return;
   clearSave();
   state = newGame(randomSeed());
   ui.pick = null;

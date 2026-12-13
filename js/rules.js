@@ -5,10 +5,14 @@ import { STAT_NAMES, FREE_ABILITIES } from './data/heroes.js';
 import { goblinDef, minionDef, enemyDef } from './data/enemies.js';
 import { lootById, SLOT_LIMIT, SLOT_NAMES } from './data/loot.js';
 import { spellById } from './data/spells.js';
-import { ACT1, SKULL, MINION_TORCH_REFILL } from './data/torch.js';
+import { ACT1, ACT2, SKULL, MINION_TORCH_REFILL, TORCH_START } from './data/torch.js';
+import { BOSSES, bossById, BOSS_HP_START } from './data/bosses.js';
 import { rollDice, rollEnemyDie, evaluate, FOCUS_PER_NUDGE } from './dice.js';
 import { startTurn } from './state.js';
-import { bfs, key, enemiesAt, heroesAt, goblinCount, spawnGoblin, spawnMinion, enemyActions } from './enemies.js';
+import {
+  key, enemiesAt, heroesAt, goblinCount, spawnGoblin, spawnMinion, enemyActions, graphBfs, nodeOf, roomEnemies, roomHeroes,
+  heroesWithin, enemiesWithinOf, moveToward, moveEnemyTo, MAT,
+} from './enemies.js';
 import {
   hdef, diceFor, checkMod, speedOf, defenseOf, hasStealth, spellDmgBonus, attackOptions, castables, hasPassive,
   hasReroll, onAttackFocus, setBonus, startingItems, gear,
@@ -21,7 +25,7 @@ export const activeHero = (s) => s.heroes[s.active];
 const log = (s, text) => s.log.push({ turn: s.turn, text });
 const cellAt = (s, x, y) => s.grid[y]?.[x] || null;
 const cardAt = (s, x, y) => { const c = cellAt(s, x, y); return c ? cardById(c.card) : null; };
-const ended = (s) => s.phase === 'lost' || s.phase === 'act1done';
+const ended = (s) => s.phase === 'lost' || s.phase === 'won';
 const nm = (h) => hdef(h).name;
 
 function lose(s, reason) {
@@ -48,8 +52,8 @@ export function damageHero(s, h, hp, focus = 0) {
 function heal(h, hp) { h.hp = Math.min(hdef(h).maxHp, h.hp + hp); if (h.hp > 0) h.unconscious = false; }
 function gainFocus(h, n) { h.focus = Math.min(hdef(h).maxFocus, h.focus + n); }
 
-function addGoblin(s, x = CENTER, y = CENTER) {
-  const e = spawnGoblin(s, x, y);
+function addGoblin(s, x = CENTER, y = CENTER, mat = false) {
+  const e = spawnGoblin(s, x, y, mat);
   if (!e) { lose(s, '第 5 隻 goblin 嚟到，你哋被包圍咗'); return null; }
   const g = goblinDef(e.card);
   log(s, `${g.icon} ${g.name}（${e.slot} 號）出現！`);
@@ -57,7 +61,7 @@ function addGoblin(s, x = CENTER, y = CENTER) {
 }
 
 // 距離：沿任何通路；直線：同一行／列、中間每格都通
-export const pathDist = (s, x1, y1, x2, y2) => bfs(s.grid, x1, y1).get(key(x2, y2))?.d ?? Infinity;
+
 export function lineCells(s, x, y, range) {
   const out = [];
   for (const d of DIRS) {
@@ -71,25 +75,43 @@ export function lineCells(s, x, y, range) {
   }
   return out;
 }
-export const inSight = (s, h, e) => (e.x === h.x && e.y === h.y) || lineCells(s, h.x, h.y, 6).some((c) => c.x === e.x && c.y === e.y);
-const enemiesWithin = (s, h, range) => { const m = bfs(s.grid, h.x, h.y); return s.enemies.filter((e) => (m.get(key(e.x, e.y))?.d ?? 99) <= range); };
-const heroesWithinOf = (s, h, range) => { const m = bfs(s.grid, h.x, h.y); return s.heroes.filter((o) => (m.get(key(o.x, o.y))?.d ?? 99) <= range); };
+// Boss 板同巢穴門之間當係直線 1 格
+const atLairDoor = (s, e) => !e.mat && s.lairDoor && e.x === s.lairDoor.x && e.y === s.lairDoor.y;
+const matLink = (s, a, b) => s.lairOpen && ((a.mat && atLairDoor(s, b)) || (b.mat && atLairDoor(s, a)));
+export function inSight(s, h, e) {
+  if (nodeOf(h) === nodeOf(e) || matLink(s, h, e)) return true;
+  if (h.mat || e.mat) return false;
+  return lineCells(s, h.x, h.y, 6).some((c) => c.x === e.x && c.y === e.y);
+}
+// 遠程目標：直線、唔可以同房
+function rangedTargets(s, h, range) {
+  if (range < 1) return [];
+  return s.enemies.filter((e) => {
+    if (nodeOf(e) === nodeOf(h)) return false;
+    if (matLink(s, h, e)) return true;
+    if (h.mat || e.mat) return false;
+    return lineCells(s, h.x, h.y, range).some((c) => c.x === e.x && c.y === e.y);
+  });
+}
+const enemiesWithin = (s, h, range) => enemiesWithinOf(s, h, range);
+const heroesWithinOf = (s, h, range) => heroesWithin(s, h, range);
 
 // ── 火把 ─────────────────────────────
 export function moveTorchDown(s) {
   if (ended(s)) return;
   s.torch = Math.min(SKULL, s.torch + 1);
-  const space = ACT1[s.torch];
+  const space = (s.act === 2 ? ACT2 : ACT1)[s.torch];
   if (space === 'skull') { lose(s, '火把熄咗，黑暗吞噬咗你哋'); return; }
   if (space === 'g') addGoblin(s);
   if (space === 'e') {
     log(s, '⚔️ 敵人行動！');
     enemyActions(s, {
       damage: (h, hp, focus) => damageHero(s, h, hp, focus),
-      addGoblin: (x, y) => addGoblin(s, x, y),
+      addGoblin: (pos) => addGoblin(s, pos.x, pos.y, pos.mat),
       discardLoot: (h) => discardOneLoot(s, h),
       log: (t) => log(s, t),
     });
+    if (s.act === 2) bossAction(s);
   }
 }
 
@@ -116,6 +138,7 @@ function placeCard(s, x, y, cardId, rot, entering) {
     if (entering && !ended(s)) { damageHero(s, h, 1); stopHere(h); }
   }
   if (card.minion) {
+    s.minionRooms.push({ x, y });
     const e = spawnMinion(s, x, y);
     const m = minionDef(e.card);
     log(s, `${m.icon} ${m.name}守住呢間房！`);
@@ -158,6 +181,7 @@ export function frontierCells(s) {
 export function checkMove(s, x, y) {
   if (s.phase !== 'play') return { ok: false, reason: '而家唔係移動階段' };
   const h = activeHero(s);
+  if (h.mat) return { ok: false, reason: '喺 Boss 板：喺下面嘅板上移動，或者由入口格離開' };
   const d = dirBetween(h.x, h.y, x, y);
   if (!d) return { ok: false, reason: '只可以行去隔籬格' };
   if (!inBounds(x, y)) return { ok: false, reason: '地城最多伸出入口 3 格' };
@@ -211,7 +235,7 @@ export function confirmPlacing(s) {
 }
 
 function afterEnter(s, h, justRevealed = false) {
-  if (!justRevealed && enemiesAt(s, h.x, h.y).length && !hasStealth(h)) {
+  if (!justRevealed && roomEnemies(s, h).length && !hasStealth(h)) {
     stopHere(h);
     log(s, '有敵人！停低咗。');
   }
@@ -358,8 +382,12 @@ function startRoll(s, r) {
   const baseMod = r.skipCheckMod ? 0 : checkMod(h, stat);
   const bonus = h.nextBonus || 0;
   h.nextBonus = 0;
-  s.roll = { mode: 'need', ...r, stat, mod: (r.mod || 0) + baseMod + bonus, dice: rollDice(s.rng, diceFor(h, stat)), opts: {} };
-  if (bonus) s.roll.bonusNote = `鴻運 +${bonus}`;
+  const sp = matSpace(s, h);
+  const matMod = sp?.mod ? (sp.mod.any || 0) + (sp.mod[stat] || 0) : 0;
+  const dice = Math.max(1, diceFor(h, stat) + (sp?.dice || 0));
+  s.roll = { mode: 'need', ...r, stat, mod: (r.mod || 0) + baseMod + bonus + matMod, dice: rollDice(s.rng, dice), opts: {} };
+  const notes = [bonus && `鴻運 +${bonus}`, matMod && `Boss 板 ${matMod > 0 ? '+' : ''}${matMod}`, sp?.dice && 'Boss 板少 1 骰'].filter(Boolean);
+  if (notes.length) s.roll.bonusNote = notes.join('，');
   if (r.kind === 'attack' || (r.kind === 'cast' && r.counter)) s.roll.enemyDie = rollEnemyDie(s.rng);
   s.phase = 'rolling';
 }
@@ -477,6 +505,7 @@ function resolveSearch(s, h, card, pass, tag) {
 // ── 傷害同反擊 ───────────────────────
 function hurtEnemy(s, e, n, h) {
   if (!s.enemies.includes(e) || n <= 0) return;
+  if (e.kind === 'boss') { damageBoss(s, n); return; }
   e.hp -= n;
   log(s, `${enemyDef(e).icon} ${enemyDef(e).name} −${n}`);
   if (e.hp <= 0) killEnemy(s, e, h);
@@ -486,10 +515,19 @@ function hurtEnemy(s, e, n, h) {
 function counterAttack(s, h, e, type, face, extraDef = 0) {
   if (!s.enemies.includes(e) || ended(s)) return;
   if (type !== 'melee' && !inSight(s, h, e)) return;
-  if (type === 'melee' && !(e.x === h.x && e.y === h.y)) return;
+  if (type === 'melee' && nodeOf(e) !== nodeOf(h)) return;
   const d = enemyDef(e);
-  const mod = e.kind === 'goblin' ? goblinCount(s) : type === 'melee' ? d.melee : d.ranged;
-  if (face === 'torch') { log(s, `🎲 敵人骰 🔥：${d.name}撲空，火把跌一格`); moveTorchDown(s); return; }
+  if (face === 'torch') {
+    log(s, `🎲 敵人骰 🔥：${d.name}撲空，火把跌一格`);
+    if (s.act === 2) bossTorch(s);
+    moveTorchDown(s);
+    return;
+  }
+  if (e.kind === 'boss') {
+    const c = d.counter[type];
+    if (c.focus) { h.focus = Math.max(0, h.focus - c.focus); log(s, `🎲 ${d.name}反擊：${nm(h)} −${c.focus} 🎯`); return; }
+  }
+  const mod = e.kind === 'goblin' ? goblinCount(s) : e.kind === 'boss' ? d.counter[type].mod : type === 'melee' ? d.melee : d.ranged;
   const def = defenseOf(h, type) + extraDef;
   const total = face === 'shield' ? def + mod : face + mod;
   const dmg = Math.max(0, total - def);
@@ -546,8 +584,8 @@ function killEnemy(s, e, h) {
 
 // ── 英雄行動（每回合一個，做咗就唔可以再行） ─────
 const heroicFree = (s, h) => s.phase === 'play' && !h.acted && !h.unconscious;
-const otherHeroHere = (s, h) => heroesAt(s, h.x, h.y).some((o) => o !== h && !o.unconscious);
-const roomBlocked = (s, h) => enemiesAt(s, h.x, h.y).length > 0 && !otherHeroHere(s, h);
+const otherHeroHere = (s, h) => roomHeroes(s, h).some((o) => o !== h && !o.unconscious);
+const roomBlocked = (s, h) => roomEnemies(s, h).length > 0 && !otherHeroHere(s, h);
 function spendHeroic(h) { h.acted = true; h.movesLeft = 0; }
 
 // 所有「攻擊方式 × 目標」組合
@@ -561,12 +599,11 @@ export function attackChoices(s, onlyType = null) {
       if (ts.length) out.push({ key: `${o.key}`, opt: o, targetIds: ts.map((e) => e.id), label: `${o.name}：1 格內 ${ts.length} 個目標（3 🎯）`, ok: h.focus >= 3 });
       continue;
     }
-    const ts = o.type === 'melee' ? enemiesAt(s, h.x, h.y)
-      : s.enemies.filter((e) => lineCells(s, h.x, h.y, o.range).some((c) => c.x === e.x && c.y === e.y));
+    const ts = o.type === 'melee' ? roomEnemies(s, h) : rangedTargets(s, h, o.range);
     for (const e of ts) {
       const d = enemyDef(e);
       out.push({ key: `${o.key}>${e.id}`, opt: o, targetIds: [e.id], ok: true,
-        label: `${o.name}${o.type === 'ranged' ? '（遠程）' : ''} → ${d.icon} ${d.name}（防 ${enemyDefense(e, o.type)}${e.kind === 'minion' ? `，❤️${e.hp}` : ''}）` });
+        label: `${o.name}${o.type === 'ranged' ? '（遠程）' : ''} → ${d.icon} ${d.name}（防 ${enemyDefense(e, o.type)}${e.kind !== 'goblin' ? `，❤️${e.hp}` : ''}）` });
     }
   }
   return out;
@@ -635,8 +672,8 @@ export function startCast(s, castKey, targetId) {
     const first = c.targets.find((e) => e.id === targetId) || c.targets[0];
     targetIds = [first.id];
     if (c.effect.targets === 2) {
-      const m = bfs(s.grid, h.x, h.y);
-      const second = c.targets.filter((e) => e !== first).sort((a, b) => m.get(key(a.x, a.y)).d - m.get(key(b.x, b.y)).d)[0];
+      const m = graphBfs(s, nodeOf(h));
+      const second = c.targets.filter((e) => e !== first).sort((a, b) => m.get(nodeOf(a)).d - m.get(nodeOf(b)).d)[0];
       if (second) targetIds.push(second.id);
     }
   }
@@ -795,11 +832,15 @@ export function freeAbilities(s) {
     const a = FREE_ABILITIES[id];
     let reason = !can ? '而家唔得' : h.focus < a.cost ? `要 ${a.cost} 🎯` : null;
     if (!reason && id === 'sprint' && h.usedAbility.includes('sprint')) reason = '今回合用過';
-    if (!reason && id === 'lockpick') { const c = cellAt(s, h.x, h.y); if (!cardById(c.card).trap || c.disarmed) reason = '呢度冇陷阱'; }
-    if (!reason && id === 'bash' && !enemiesAt(s, h.x, h.y).some((e) => e.kind === 'goblin')) reason = '同房冇 goblin';
+    if (!reason && id === 'lockpick') { const c = cellAt(s, h.x, h.y); if (h.mat || !cardById(c.card).trap || c.disarmed) reason = '呢度冇陷阱'; }
+    if (!reason && id === 'bash' && !roomEnemies(s, h).some((e) => e.kind === 'goblin')) reason = '同房冇 goblin';
     if (!reason && id === 'stealth' && h.stealth) reason = '已經潛行緊';
     if (!reason && id === 'research' && !s.spellDeck.length && !s.spellDiscard.length) reason = '冇法術剩';
     out.push({ id, ...a, ok: !reason, reason });
+  }
+  if (s.act === 2 && boss(s)) {
+    const reason = !can ? '而家唔得' : h.focus < 2 ? '要 2 🎯' : nodeOf(boss(s)) === nodeOf(h) ? 'Boss 已經喺度' : null;
+    out.push({ id: 'taunt', name: '挑釁', icon: '😠', text: '2 🎯：Boss 向你行，之後只追你', ok: !reason, reason });
   }
   for (const g of gear(h)) {
     if (g.free === 'horn') {
@@ -830,7 +871,7 @@ export function useAbility(s, id) {
     }
     case 'bash': {
       h.focus -= 5;
-      const g = enemiesAt(s, h.x, h.y).find((e) => e.kind === 'goblin');
+      const g = roomEnemies(s, h).find((e) => e.kind === 'goblin');
       log(s, '🛡️ 盾擊！');
       killEnemy(s, g, h);
       break;
@@ -839,6 +880,7 @@ export function useAbility(s, id) {
     case 'heal': s.targeting = { kind: 'heal' }; s.phase = 'targeting'; break;
     case 'horn': s.targeting = { kind: 'hornPick' }; s.phase = 'targeting'; break;
     case 'robe': s.targeting = { kind: 'teleport', cost: 2 }; s.phase = 'targeting'; break;
+    case 'taunt': taunt(s, h); break;
   }
   settle(s);
   return { ok: true };
@@ -851,16 +893,16 @@ export function targetCells(s) {
   const h = activeHero(s);
   const out = [];
   if (t.kind === 'peek') return frontierCells(s);
-  const m = bfs(s.grid, h.x, h.y);
+  const m = graphBfs(s, nodeOf(h));
   for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
     if (!s.grid[y][x]) continue;
-    const here = x === h.x && y === h.y;
+    const here = !h.mat && x === h.x && y === h.y;
     const d = m.get(key(x, y))?.d ?? 99;
     if (t.kind === 'teleport' && !here) out.push({ x, y });
     if (t.kind === 'pulley' && enemiesAt(s, x, y).some((e) => e.kind === 'goblin')) out.push({ x, y });
     if (t.kind === 'heal' && d <= 1 && heroesAt(s, x, y).length) out.push({ x, y });
     if (t.kind === 'hornPick' && d <= 4 && enemiesAt(s, x, y).length) out.push({ x, y });
-    if (t.kind === 'hornMove') { const em = bfs(s.grid, t.ex, t.ey).get(key(x, y))?.d ?? 99; if (em >= 1 && em <= 2) out.push({ x, y }); }
+    if (t.kind === 'hornMove') { const em = graphBfs(s, t.from).get(key(x, y))?.d ?? 99; if (em >= 1 && em <= 2) out.push({ x, y }); }
     if (t.kind === 'charge' && !here && chargeReach(s, h, t.ignore).has(key(x, y))) out.push({ x, y });
   }
   return out;
@@ -893,7 +935,7 @@ export function chooseTarget(s, x, y) {
   s.targeting = null;
   s.phase = 'play';
   if (t.kind === 'teleport') {
-    h.focus -= t.cost; h.x = x; h.y = y;
+    h.focus -= t.cost; h.x = x; h.y = y; h.mat = false; h.space = null;
     log(s, `🔮 ${nm(h)}傳送咗。`);
     if (enemiesAt(s, x, y).length) stopHere(h);
   } else if (t.kind === 'pulley') {
@@ -907,20 +949,20 @@ export function chooseTarget(s, x, y) {
     log(s, `🤲 癒手：${nm(o)} +2 ❤️`);
   } else if (t.kind === 'hornPick') {
     const e = enemiesAt(s, x, y)[0];
-    s.targeting = { kind: 'hornMove', enemyId: e.id, ex: x, ey: y };
+    s.targeting = { kind: 'hornMove', enemyId: e.id, from: key(x, y) };
     s.phase = 'targeting';
     return { ok: true };
   } else if (t.kind === 'hornMove') {
     h.focus -= 2;
     const e = s.enemies.find((q) => q.id === t.enemyId);
-    e.x = x; e.y = y;
+    moveEnemyTo(e, key(x, y));
     log(s, `📯 號角響起，${enemyDef(e).name}被趕走。`);
   } else if (t.kind === 'peek') {
     revealAt(s, x, y);
     if (!ended(s)) { s.choice = { kind: 'peek' }; s.phase = 'choice'; }
     return { ok: true };
   } else if (t.kind === 'charge') {
-    h.x = x; h.y = y;
+    h.x = x; h.y = y; h.mat = false; h.space = null;
     log(s, `💥 ${nm(h)}衝到目標！`);
     enemiesAt(s, x, y).forEach((e) => hurtEnemy(s, e, t.n, h));
   }
@@ -950,18 +992,178 @@ export function makeChoice(s, which) {
   settle(s);
 }
 
-// ── 入巢穴（Act 2 喺 P3 先有） ─────
+// ── 巢穴同 Boss 戰（Act 2） ─────
+export const boss = (s) => s.enemies.find((e) => e.kind === 'boss') || null;
+export const bossDef = (s) => (boss(s) ? bossById(boss(s).card) : null);
+export function matSpace(s, h) { return h.mat && bossDef(s) ? bossDef(s).spaces[h.space] : null; }
+export const entranceIdx = (s) => bossDef(s).spaces.findIndex((sp) => sp.entrance);
+
 export function canEnterLair(s) {
   const h = activeHero(s);
-  return s.phase === 'play' && !h.unconscious && !!s.lairDoor && h.x === s.lairDoor.x && h.y === s.lairDoor.y &&
-    s.minionsKilled >= s.heroes.length && h.movesLeft >= 1;
+  return s.phase === 'play' && !h.unconscious && !h.mat && !!s.lairDoor && h.x === s.lairDoor.x && h.y === s.lairDoor.y &&
+    s.minionsKilled >= s.heroes.length && h.movesLeft >= 1 &&
+    !(s.lairOpen && s.heroes.some((o) => o.mat && o.space === entranceIdx(s)));
 }
 
+// 免費行動：由巢穴門行上 Boss 板嘅入口格（用 1 點速度）。第一個入去就開始 Act 2
 export function enterLair(s) {
-  if (!canEnterLair(s)) return { ok: false, reason: '要企喺巢穴門、殺晒所有 minion，仲要有 1 步' };
-  s.phase = 'act1done';
-  log(s, '🏰 你哋踏入巢穴…（Boss 戰喺 P3 先有）');
+  if (!canEnterLair(s)) return { ok: false, reason: '要企喺巢穴門、殺晒所有 minion、有 1 步，而且入口格冇人' };
+  const h = activeHero(s);
+  if (!s.lairOpen) startAct2(s);
+  h.mat = true; h.space = entranceIdx(s); h.movesLeft--;
+  log(s, `🏰 ${nm(h)}踏上 Boss 板。`);
+  enterSpace(s, h);
+  settle(s);
   return { ok: true };
+}
+
+function startAct2(s) {
+  s.act = 2;
+  s.lairOpen = true;
+  const b = BOSSES[s.rng.int(BOSSES.length)];
+  s.enemies.push({ id: 'boss', kind: 'boss', card: b.id, x: s.lairDoor.x, y: s.lairDoor.y, mat: true, hp: BOSS_HP_START * s.heroes.length });
+  s.bossMarkers = s.heroes.map(() => BOSS_HP_START);
+  s.coveredAltars = [];
+  s.altarMarkers = [{ x: CENTER, y: CENTER }, ...s.minionRooms];
+  s.torch = TORCH_START[s.heroes.length];
+  log(s, `🔥 Act 2！${b.icon} ${b.name}醒咗！火把翻轉，重新由 ${torchLeft(s)} 格開始。`);
+}
+
+// 喺 Boss 板上移去隔籬格（用 1 點速度；一格只可以企一個英雄）
+export function matMoveOptions(s) {
+  const h = activeHero(s);
+  if (s.phase !== 'play' || !h.mat || h.movesLeft <= 0) return [];
+  return [h.space - 1, h.space + 1].filter((i) => i >= 0 && i < 6 && !s.heroes.some((o) => o.mat && o.space === i));
+}
+
+export function moveOnMat(s, i) {
+  if (!matMoveOptions(s).includes(i)) return { ok: false, reason: '去唔到嗰格' };
+  const h = activeHero(s);
+  h.space = i; h.movesLeft--;
+  enterSpace(s, h);
+  settle(s);
+  return { ok: true };
+}
+
+export const canLeaveMat = (s) => { const h = activeHero(s); return s.phase === 'play' && h.mat && h.space === entranceIdx(s) && h.movesLeft > 0; };
+
+export function leaveMat(s) {
+  if (!canLeaveMat(s)) return { ok: false, reason: '要企喺入口格先離開得' };
+  const h = activeHero(s);
+  h.mat = false; h.space = null; h.x = s.lairDoor.x; h.y = s.lairDoor.y; h.movesLeft--;
+  log(s, `${nm(h)}離開 Boss 板。`);
+  afterEnter(s, h);
+  return { ok: true };
+}
+
+function enterSpace(s, h) {
+  const sp = matSpace(s, h);
+  if (!sp) return;
+  if (sp.hp) damageHero(s, h, sp.hp);
+  if (sp.loseFocus) { h.focus = Math.max(0, h.focus - sp.loseFocus); log(s, `${nm(h)} −${sp.loseFocus} 🎯`); }
+  if (sp.focus) { gainFocus(h, sp.focus); log(s, `${nm(h)} +${sp.focus} 🎯`); }
+  if (sp.healFull) { h.hp = hdef(h).maxHp; h.focus = hdef(h).maxFocus; log(s, `${nm(h)}生命同專注回滿`); }
+  if (sp.moveAgain) { h.movesLeft = speedOf(h); log(s, `${nm(h)}可以再行`); }
+  if (sp.goblin) addGoblin(s);
+}
+
+// 血量標記：唔可以落到或者穿過未遮嘅祭壇格
+const markerFloor = (s, v) => {
+  const below = bossDef(s).altars.filter((a) => a < v && !s.coveredAltars.includes(a));
+  return below.length ? Math.max(...below) + 1 : 0;
+};
+
+function syncBossHp(s) { const b = boss(s); if (b) b.hp = s.bossMarkers.reduce((a, c) => a + c, 0); }
+
+function damageBoss(s, n) {
+  let dealt = 0;
+  for (let i = 0; i < n; i++) {
+    const order = s.bossMarkers.map((v, idx) => ({ v, idx })).filter((m) => m.v > markerFloor(s, m.v)).sort((a, b) => b.v - a.v);
+    if (!order.length) break;
+    s.bossMarkers[order[0].idx]--;
+    dealt++;
+  }
+  syncBossHp(s);
+  const d = bossDef(s);
+  if (dealt) log(s, `${d.icon} ${d.name} −${dealt}（血條 ${s.bossMarkers.join('、')}）`);
+  if (dealt < n) log(s, `🕯️ 有祭壇擋住，${n - dealt} 點傷害冇效。`);
+  if (s.bossMarkers.every((v) => v === 0)) {
+    s.phase = 'won';
+    s.roll = null; s.targeting = null;
+    log(s, `🏆 打低咗 ${d.name}！第 ${s.turn} 輪，火把剩 ${torchLeft(s)} 格。`);
+  }
+}
+
+function healBoss(s, n) {
+  const alive = s.bossMarkers.map((v, idx) => ({ v, idx })).filter((m) => m.v > 0).sort((a, b) => a.v - b.v);
+  if (!alive.length) return;
+  s.bossMarkers[alive[0].idx] = Math.min(BOSS_HP_START, alive[0].v + n);
+  syncBossHp(s);
+  log(s, `${bossDef(s).icon} ${bossDef(s).name}回咗 ${n} 血（${s.bossMarkers.join('、')}）`);
+}
+
+// Boss 行過有祭壇標記嘅房：將標記放去血條最高嗰個未遮嘅祭壇格
+function bossVisit(s, nodes) {
+  for (const n of nodes) {
+    if (n === MAT) continue;
+    const i = s.altarMarkers.findIndex((a) => key(a.x, a.y) === n);
+    if (i < 0) continue;
+    const free = bossDef(s).altars.filter((a) => !s.coveredAltars.includes(a));
+    s.altarMarkers.splice(i, 1);
+    if (free.length) { const a = Math.max(...free); s.coveredAltars.push(a); log(s, `🕯️ ${bossDef(s).name}拎走祭壇標記，血條第 ${a} 格嘅祭壇遮住咗！`); }
+  }
+}
+
+function moveBoss(s, steps) {
+  const b = boss(s);
+  const d = bossDef(s);
+  if (b.mat && s.heroes.some((h) => h.mat && !h.unconscious) && !s.bossChase) return;
+  const chase = s.heroes.find((h) => h.id === s.bossChase && !h.unconscious) || null;
+  const visited = moveToward(s, b, steps, chase);
+  if (visited.length) log(s, `${d.icon} ${d.name}移動咗 ${visited.length} 步`);
+  bossVisit(s, visited);
+}
+
+function bossAction(s) {
+  const b = boss(s);
+  if (!b || ended(s)) return;
+  const d = bossDef(s);
+  const a = d.action;
+  log(s, `${d.icon} ${d.name}行動！`);
+  if (a.goblin) addGoblin(s);
+  if (a.heal) healBoss(s, a.heal);
+  if (a.move) moveBoss(s, a.move);
+  if (a.range !== undefined && a.hp) heroesWithin(s, b, a.range).forEach((h) => damageHero(s, h, a.hp, a.focus || 0));
+}
+
+function bossTorch(s) {
+  const b = boss(s);
+  if (!b) return;
+  const d = bossDef(s);
+  const t = d.torch;
+  log(s, `${d.icon} ${d.name}嘅火把效果：${d.torchText}`);
+  if (t.goblinBlast) s.enemies.filter((e) => e.kind === 'goblin').forEach((g) => heroesWithin(s, g, 2).forEach((h) => damageHero(s, h, 1)));
+  if (t.range !== undefined) {
+    for (const h of heroesWithin(s, b, t.range)) {
+      if (t.hp) damageHero(s, h, t.hp);
+      if (t.focus) {
+        if (t.spellDiscard && h.focus < t.focus && h.loot.spell.length) { const id = h.loot.spell.pop(); s.spellDiscard.push(id); log(s, `${nm(h)}專注唔夠，棄咗 ${spellById(id).name}`); }
+        h.focus = Math.max(0, h.focus - t.focus);
+      }
+    }
+  }
+  if (t.returnMat) { b.mat = true; b.x = s.lairDoor.x; b.y = s.lairDoor.y; }
+  if (t.heal) healBoss(s, t.heal);
+}
+
+// 挑釁（免費行動）：2 專注，Boss 向你行「速度」咁多步，之後只追你
+function taunt(s, h) {
+  h.focus -= 2;
+  s.bossChase = h.id;
+  log(s, `😠 ${nm(h)}挑釁 ${bossDef(s).name}！`);
+  const b = boss(s);
+  const visited = moveToward(s, b, bossDef(s).speed, h);
+  bossVisit(s, visited);
 }
 
 // ── 完結回合 ─────────────────────────

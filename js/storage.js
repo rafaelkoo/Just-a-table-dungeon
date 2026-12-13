@@ -15,7 +15,7 @@ export function load() {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (data.v !== 2 || ['won', 'lost', 'act1done'].includes(data.phase)) return null;
+    if (data.v !== 2 || ['won', 'lost'].includes(data.phase)) return null;
     const rng = makeRng(data.seed);
     rng.setState(data.rngState);
     delete data.rngState;

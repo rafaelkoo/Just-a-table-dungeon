@@ -147,4 +147,22 @@ body { min-height: 100dvh; }
 
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #000; color: var(--ink); padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .toast.show { opacity: .9; }
+/* Boss 板 */
+.mat { background: #2a1416; border: 2px solid #6b2a24; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.mat-head { font-size: 14px; }
+.mat-head small { color: var(--muted); display: block; margin-top: 2px; }
+.mat-track { display: flex; flex-direction: column; gap: 4px; }
+.mat-track .row { display: grid; grid-template-columns: 26px repeat(9, 1fr); gap: 2px; align-items: center; font-size: 11px; }
+.mat-track .row i { height: 16px; border-radius: 3px; background: #3a2a24; font-style: normal; display: grid; place-items: center; }
+.mat-track .row i.altar { background: #5a3b12; }
+.mat-track .row i.altar.covered { background: #2d4a2a; }
+.mat-track .row i.here { background: var(--bad); color: #fff; font-weight: 700; }
+.mat-spaces { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.space { background: var(--stone); border: 1px solid var(--stone-hi); border-radius: 6px; min-height: 64px; padding: 4px 2px; font: inherit; color: var(--ink); font-size: 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
+.space.entrance { border-color: var(--torch); }
+.space.can { outline: 2px dashed var(--torch); }
+.space .who { font-size: 18px; min-height: 20px; }
+.space:disabled { cursor: default; }
+.mat-foot { font-size: 12px; color: var(--muted); }
+.cell .altar-mark { position: absolute; left: 3px; bottom: 2px; font-size: 11px; }
 .hc-dice .covered { text-decoration: line-through; opacity: .5; }
